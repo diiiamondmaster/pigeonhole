@@ -12,6 +12,7 @@ const { applyWorkspaceProxy } = require('./proxy');
 const pool = require('./proxypool');
 const backups = require('./backups');
 const sync = require('./sync');
+const lansync = require('./lansync');
 const applock = require('./applock');
 const traffic = require('./traffic');
 
@@ -534,15 +535,19 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     return canceled ? null : (filePaths[0] || null);
   });
 
-  // ---------- cross-device sync (beta.7) ----------
-  ipcMain.handle('ph:sync-status', () => sync.status());
-  ipcMain.handle('ph:sync-setup', (_e, { dir, passphrase } = {}) => {
-    if (typeof dir !== 'string' || !dir.trim()) throw bad('bad dir');
+  // ---------- cross-device sync (beta.8: LAN / Tailscale) ----------
+  ipcMain.handle('ph:lan-status', () => lansync.status());
+  ipcMain.handle('ph:lan-setup', (_e, { passphrase, deviceName } = {}) => {
     if (typeof passphrase !== 'string' || passphrase.length < 4) throw bad('passphrase too short (4+ chars)');
-    return sync.setup({ dir: dir.trim(), passphrase });
+    return lansync.setup({ passphrase, deviceName: str(deviceName, 40) });
   });
-  ipcMain.handle('ph:sync-disable', () => sync.disable());
-  ipcMain.handle('ph:sync-now', async () => sync.syncNow());
+  ipcMain.handle('ph:lan-disable', () => lansync.disable());
+  ipcMain.handle('ph:lan-sync-now', async () => lansync.syncNow());
+  ipcMain.handle('ph:lan-set-name', (_e, name) => lansync.setDeviceName(str(name, 40)));
+  ipcMain.handle('ph:lan-set-port', (_e, port) => lansync.setPort(Number(port)));
+  ipcMain.handle('ph:lan-add-peer', async (_e, addr) => lansync.addPeer(str(addr, 80)));
+  ipcMain.handle('ph:lan-remove-peer', (_e, id) => lansync.removePeer(str(id, 60)));
+  // one-off bundle files (manual moves without a shared network)
   ipcMain.handle('ph:sync-export-file', async (_e, { passphrase, wsId = null } = {}) => {
     if (typeof passphrase !== 'string' || passphrase.length < 4) throw bad('passphrase too short (4+ chars)');
     if (wsId != null && !WS_ID.test(wsId)) throw bad('bad id');
@@ -551,12 +556,6 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
   ipcMain.handle('ph:sync-import-file', async (_e, { passphrase } = {}) => {
     if (typeof passphrase !== 'string' || passphrase.length < 4) throw bad('passphrase too short (4+ chars)');
     return sync.importFromFile({ passphrase });
-  });
-  ipcMain.handle('ph:sync-pick-dir', async () => {
-    const w = getWindow();
-    if (!w) return null;
-    const { canceled, filePaths } = await dialog.showOpenDialog(w, { properties: ['openDirectory'], title: 'Choose the sync folder' });
-    return canceled ? null : (filePaths[0] || null);
   });
 
   // ---------- app lock (beta.7) ----------

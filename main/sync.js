@@ -1,10 +1,12 @@
-// Pigeonhole sync (beta.7): the whole app, on every device, never backwards.
+// Pigeonhole sync core (beta.8): the sealed bundle + monotonic merge.
 //
-// The bundle: one sealed file - settings, workspaces (identities, vault
-// secrets decrypted), tabs, history, mail backups and deletion tombstones.
-// Sealed with a passphrase (scrypt -> AES-256-GCM), so the folder it lives
-// in can be any transport the user already trusts: Syncthing, Dropbox, a
-// USB stick. No server, no account, nothing new leaves the machines.
+// This module is the BUNDLE ENGINE only - the transport lives elsewhere:
+//   - main/lansync.js carries bundles peer-to-peer over the network
+//   - one-off export/import (below) writes them to files for manual moves
+//
+// The bundle: settings, workspaces (identities, vault secrets decrypted),
+// tabs, history, mail backups and deletion tombstones, sealed with a
+// passphrase (scrypt -> AES-256-GCM).
 //
 // "Never go backwards" is structural, not hopeful:
 //   - every workspace carries a merge clock (updatedAt) stamped by each
@@ -27,28 +29,10 @@ const crypto = require('crypto');
 const { app, dialog } = require('electron');
 
 const MAGIC = Buffer.from('PHSYNC10', 'utf8');   // 8 bytes: salt@8, iv@20, tag@32, body@44
-const BUNDLE_NAME = 'pigeonhole-sync.bundle';
-const WRITE_DEBOUNCE_MS = 2000;
-const READ_DEBOUNCE_MS = 900;
-const POLL_MS = 30 * 1000;
 
 let store = null;
 let send = () => { };
 let sessionForPartition = () => null;
-let unhookFlush = null;
-let watcher = null;
-let pollTimer = null;
-let writeTimer = null;
-let readTimer = null;
-let writing = false;
-let lastSignature = null;      // hash of the bytes WE wrote - ignores our own file events
-
-const syncDir = () => {
-  const d = store.state.settings.sync && store.state.settings.sync.dir;
-  return d && typeof d === 'string' ? d : null;
-};
-const enabled = () => !!(store.state.settings.sync && store.state.settings.sync.enabled && syncDir());
-const bundlePath = () => path.join(syncDir(), BUNDLE_NAME);
 
 // ---------- sealing ----------
 function deriveKey(passphrase, salt) {
@@ -64,7 +48,7 @@ function seal(obj, passphrase) {
   const tag = cipher.getAuthTag();
   return Buffer.concat([MAGIC, salt, iv, tag, body]);
 }
-function unseal(buf, passphrase) {
+function unseal(buf, passphrase, { any = false } = {}) {
   if (!Buffer.isBuffer(buf) || buf.length < 8 + 16 + 12 + 16 || !buf.subarray(0, 8).equals(MAGIC)) {
     throw new Error('not a Pigeonhole sync bundle');
   }
@@ -77,7 +61,9 @@ function unseal(buf, passphrase) {
   decipher.setAuthTag(tag);
   const plain = zlib.gunzipSync(Buffer.concat([decipher.update(body), decipher.final()]));
   const obj = JSON.parse(plain.toString('utf8'));
-  if (obj.bundle !== 'pigeonhole-sync') throw new Error('wrong bundle kind');
+  // bundle files carry the marker; LAN protocol frames (lansync.js) use the
+  // same sealing but arbitrary message kinds - { any: true } skips it
+  if (!any && obj.bundle !== 'pigeonhole-sync') throw new Error('wrong bundle kind');
   return obj;
 }
 
@@ -261,135 +247,7 @@ function mergeBundle(bundle) {
   return res;
 }
 
-// ---------- folder mode ----------
-function writeBundleSoon() {
-  if (!enabled()) return;
-  if (writeTimer) return;
-  writeTimer = setTimeout(async () => {
-    writeTimer = null;
-    if (!enabled()) return;
-    try {
-      const pass = store.decryptSecret(store.state.settings.sync.pass);
-      if (!pass) throw new Error('no sync passphrase stored');
-      writing = true;
-      const buf = seal(buildBundle({}), pass);
-      lastSignature = crypto.createHash('sha256').update(buf).digest('hex');
-      const tmp = bundlePath() + '.tmp';
-      fs.writeFileSync(tmp, buf);
-      fs.renameSync(tmp, bundlePath());
-      store.state.settings.sync.lastWriteAt = Date.now();
-    } catch (e) {
-      store.state.settings.sync.lastError = String(e.message || e);
-      console.error('[sync] write failed:', e.message);
-    } finally { writing = false; }
-  }, WRITE_DEBOUNCE_MS);
-}
-
-async function readAndMergeNow({ manual = false } = {}) {
-  if (!enabled() && !manual) return null;
-  try {
-    const p = manual ? manual : bundlePath();
-    const buf = fs.readFileSync(p);
-    const sig = crypto.createHash('sha256').update(buf).digest('hex');
-    if (sig === lastSignature) return { changed: 0, skipped: 0, note: 'own-write' };
-    const pass = manual ? manualPass : store.decryptSecret(store.state.settings.sync.pass);
-    if (!pass) throw new Error('no sync passphrase stored');
-    const bundle = unseal(buf, pass);
-    // clock sanity: a bundle from the far future means skewed device clocks;
-    // we still merge (LWW protects data) but surface the skew
-    const skew = bundle.exportedAt - Date.now();
-    const res = mergeBundle(bundle);
-    store.state.settings.sync.lastError = skew > 30 * 60 * 1000 ? `peer clock is ${Math.round(skew / 60000)} min ahead - check device clocks` : null;
-    store.state.settings.sync.lastMergeAt = Date.now();
-    if (res.changed) {
-      send('state-changed', { reason: 'sync-merge', ...res });
-      send('sync-merged', res);
-    }
-    return res;
-  } catch (e) {
-    store.state.settings.sync.lastError = String(e.message || e);
-    console.error('[sync] read/merge failed:', e.message);
-    return null;
-  }
-}
-let manualPass = null;
-
-function startWatching() {
-  stopWatching();
-  if (!enabled()) return;
-  try {
-    watcher = fs.watch(syncDir(), { persistent: false }, (evt, name) => {
-      if (name && name !== BUNDLE_NAME) return;
-      if (writing) return;
-      if (readTimer) clearTimeout(readTimer);
-      readTimer = setTimeout(() => { readTimer = null; readAndMergeNow(); }, READ_DEBOUNCE_MS);
-    });
-  } catch (e) {
-    console.error('[sync] watch failed:', e.message);
-  }
-  pollTimer = setInterval(() => { if (!writing) readAndMergeNow(); }, POLL_MS);
-  readAndMergeNow();
-}
-function stopWatching() {
-  try { watcher && watcher.close(); } catch { }
-  watcher = null;
-  if (pollTimer) clearInterval(pollTimer);
-  pollTimer = null;
-}
-
-// ---------- lifecycle ----------
-function init(storeRef, sendRef, sessionForPartitionRef) {
-  store = storeRef;
-  send = sendRef;
-  sessionForPartition = sessionForPartitionRef;
-  // normalise sync settings
-  if (!store.state.settings.sync || typeof store.state.settings.sync !== 'object') store.state.settings.sync = {};
-  if (unhookFlush) unhookFlush();
-  unhookFlush = store.onFlush(writeBundleSoon);
-  if (enabled()) startWatching();
-}
-
-function setup({ dir, passphrase }) {
-  // first write to the folder immediately validates the passphrase round-trip
-  store.state.settings.sync = { ...(store.state.settings.sync || {}), dir, pass: store.encryptSecret(String(passphrase)) };
-  store.save();
-  writing = true;
-  try {
-    const buf = seal(buildBundle({}), String(passphrase));
-    lastSignature = crypto.createHash('sha256').update(buf).digest('hex');
-    fs.writeFileSync(bundlePath(), buf);
-  } finally { writing = false; }
-  store.state.settings.sync.enabled = true;
-  store.state.settings.sync.lastWriteAt = Date.now();
-  store.state.settings.sync.lastError = null;
-  store.save();
-  startWatching();
-  return status();
-}
-function disable() {
-  store.state.settings.sync.enabled = false;
-  store.save();
-  stopWatching();
-  return status();
-}
-function status() {
-  const s = store.state.settings.sync || {};
-  return {
-    enabled: enabled(), dir: syncDir(),
-    deviceId: store.state.sync.deviceId,
-    rev: store.state.sync.rev,
-    lastWriteAt: s.lastWriteAt || 0, lastMergeAt: s.lastMergeAt || 0,
-    lastError: s.lastError || null,
-    workspaces: store.state.workspaces.length
-  };
-}
-async function syncNow() {
-  const r = await readAndMergeNow();
-  writeBundleSoon();
-  return { merged: r || { changed: 0 }, status: status() };
-}
-
-// ---------- file dialogs (one-shot import / export) ----------
+// ---------- one-off bundle files (manual moves without a shared network) ----------
 async function exportToFile({ passphrase, wsId = null, defaultName }) {
   const win = require('electron').BrowserWindow.getFocusedWindow();
   const where = await dialog.showSaveDialog(win, {
@@ -420,4 +278,11 @@ async function importFromFile({ passphrase }) {
   }
 }
 
-module.exports = { init, status, setup, disable, syncNow, exportToFile, importFromFile, seal, unseal, buildBundle, mergeBundle, _internal: { readAndMergeNow, writeBundleSoon } };
+// ---------- lifecycle ----------
+function init(storeRef, sendRef, sessionForPartitionRef) {
+  store = storeRef;
+  send = sendRef;
+  sessionForPartition = sessionForPartitionRef;
+}
+
+module.exports = { init, exportToFile, importFromFile, seal, unseal, buildBundle, mergeBundle };

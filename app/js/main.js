@@ -284,7 +284,7 @@ function handleEvent({ type, payload }) {
   } else if (type === 'sync-merged') {
     S.refresh().then(() => { renderSidebar(); renderTopbar(); renderStatusbar(); });
     toast({
-      title: 'Synced from another device',
+      title: payload.peerName ? `Synced with ${String(payload.peerName).slice(0, 24)}` : 'Synced from another device',
       sub: `${payload.adopted || 0} workspace${(payload.adopted || 0) === 1 ? '' : 's'} updated${payload.dropped ? `, ${payload.dropped} deleted` : ''} - nothing went backwards.`,
       type: 'success', ic: 'check', timeout: 6000
     });

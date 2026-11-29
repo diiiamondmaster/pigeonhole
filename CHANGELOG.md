@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.2.0-beta.2 - 2026-11-29 (beta channel)
+
+The folder-based sync from beta.1 is gone - replaced by sync over the
+network you are already on, plus the Tailscale fixes.
+
+- **LAN sync replaces folder sync.** Devices on the same network discover
+  each other (multicast beacons) and speak a sealed TCP protocol:
+  manifest → want → per-workspace bundles. The monotonic merge engine
+  (per-workspace last-writer-wins + tombstones) is unchanged and still
+  guarantees an older peer can never roll anything back. Wrong-passphrase
+  peers are refused at the handshake.
+- **Tailscale / virtual networks:** pairing by address (100.x.y.z:port
+  works; the sync UI shows each device's addresses, Tailscale ones
+  labelled). Multicast does not traverse tailnets, which is exactly why
+  manual pairing exists.
+- **VPN/Tailscale proxy fix.** Running a VPN used to break every
+  workspace exit: the app now watches the interface list, and on any
+  change re-applies all workspace proxies (resetting Chromium's stale
+  proxy resolution) and puts the free pool in a churn window - no swap
+  thrash, failure streaks forgiven, one re-verification sweep after the
+  dust settles.
+- **Leaving the beta works.** Turning Beta updates off now offers the
+  step DOWN to the current stable release (v1.1.0): a consent toast, then
+  the same download-and-apply-on-quit path as updates. Downgrades never
+  auto-download.
+- The one-off bundle file export/import (full or single workspace)
+  remains for moves without a shared network; the beta.1 folder-sync
+  passphrase migrates over automatically.
+- 227 E2E checks green, including a new beta.8 suite: two app instances
+  pair and exchange workspaces/tabs/deletions over the wire, a raw-socket
+  peer proves the never-backwards rule at protocol level, and the
+  downgrade path is checked against a mock release feed.
+
 ## 1.2.0-beta.1 - 2026-11-27 (beta channel)
 
 The beta.7 build, from the user-picked feature list - plus the sync engine

@@ -22,9 +22,17 @@ const extensions = require('./extensions');
 const { registerProxyAuthHandler, applyAllProxies } = require('./proxy');
 const pool = require('./proxypool');
 const sync = require('./sync');
+const lansync = require('./lansync');
+const netwatch = require('./netwatch');
 const applock = require('./applock');
 const traffic = require('./traffic');
 const IS_DEV = !!process.env.PH_DEV || !!process.argv.includes('--dev');
+// test hatch (E2E only): software rendering without the GPU process - two
+// concurrent app instances (the LAN sync suite) exhaust the sandbox's GPU
+// path otherwise. Never set in production.
+if (process.env.PH_NO_GPU) {
+  try { app.disableHardwareAcceleration(); } catch { }
+}
 let mainWindow = null;
 
 // self-updater: talks to GitHub Releases in the background, reports to the
@@ -236,15 +244,33 @@ app.whenReady().then(async () => {
   for (const w of store.state.workspaces) sessionForPartition('persist:' + w.id);
   await applyAllProxies(sessionForPartition);
 
-  // beta.7: cross-device sync (sealed bundle in a folder of the user's
-  // choosing), the app lock, and per-workspace traffic meters
+  // beta.8: LAN sync (sealed bundles over the local network / Tailscale),
+  // the app lock, and per-workspace traffic meters
   const sendEvent = (type, payload) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ph-event', { type, payload });
   };
   sync.init(store, sendEvent, sessionForPartition);
+  lansync.init(store, sendEvent, sessionForPartition);
   applock.init(store, sendEvent);
   applock.startIdleWatch();
   if (!process.env.PH_NO_TRAFFIC) traffic.attach(sessionForPartition, store);
+
+  // beta.8 Tailscale fix: watch the interface list. A VPN/Tailscale adapter
+  // appearing (or vanishing) mid-session makes Chromium sessions keep
+  // trying stale proxy routes - every workspace exit starts failing and
+  // the pool's fail-streaks cascade into swap thrash. On ANY change:
+  // re-apply every workspace proxy (resets the per-session resolution) and
+  // put the pool in a churn window (no swaps, streaks forgiven, re-verify
+  // once settled).
+  netwatch.start();
+  netwatch.onChange(async (diff) => {
+    const added = (diff.added || []).map(x => x.split('|')[0]);
+    const removed = (diff.removed || []).map(x => x.split('|')[0]);
+    console.log('[netwatch] interfaces changed:', { added, removed });
+    try { await applyAllProxies(sessionForPartition); } catch (e) { console.error('[netwatch] proxy re-apply failed:', e.message); }
+    try { pool.onNetworkChurn(); } catch { }
+    sendEvent('net-changed', { added, removed });
+  });
 
   // free proxy pool: load the cached verified exits and warm/refresh as needed
   pool.init();

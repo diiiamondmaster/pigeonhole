@@ -27,6 +27,20 @@ export function handleUpdateEvent(type, payload) {
   const betaBadge = payload && payload.channel === 'beta' ? ' (beta)' : '';
   if (type === 'update-available') {
     const mb = payload.size ? ' - ' + (payload.size / 1048576).toFixed(0) + ' MB' : '';
+    if (payload.downgrade) {
+      // beta off: the running build is NEWER than the latest stable, so the
+      // step down is offered, not forced - the user accepts it here
+      toast({
+        title: `Settle back on stable v${payload.latest}?`,
+        sub: `You're on the beta line. The current stable release is v${payload.latest}${mb} - accepting swaps this install to it. Workspaces, vault and settings are untouched.`,
+        ic: 'download', type: 'info', timeout: 0,
+        actions: [
+          { label: 'Stay on beta' },
+          { label: `Download v${payload.latest}`, primary: true, onClick: async () => { await PH().updates.download(); } }
+        ]
+      });
+      return;
+    }
     toast({
       title: `Pigeonhole v${payload.latest}${betaBadge} is out`,
       sub: `Downloading in the background${mb}. Your workspaces, vault and tabs stay untouched.`,
@@ -42,7 +56,7 @@ export function handleUpdateEvent(type, payload) {
       ic: 'check', type: 'success', timeout: 30000,
       actions: [
         { label: 'Later' },
-        { label: 'Restart & update', primary: true, onClick: () => PH().updates.install('restart') }
+        { label: window.__upd?.some?.(u => u.payload?.downgrade) ? 'Restart & settle on stable' : 'Restart & update', primary: true, onClick: () => PH().updates.install('restart') }
       ]
     });
   } else if (type === 'update-error') {
@@ -60,6 +74,8 @@ export async function checkUpdates({ manual = false } = {}) {
     toast({ title: 'Could not check for updates', sub: r.error, ic: 'warn', type: 'error', timeout: 8000 });
   } else if (r && !r.hasUpdate) {
     toast({ title: 'Pigeonhole is up to date', sub: `v${r.current} matches the latest release${r.channel === 'beta' ? ' on the beta channel' : ''}.`, ic: 'check', type: 'success', timeout: 5000 });
+  } else if (r && r.hasUpdate && r.downgrade) {
+    // the downgrade toast is already up (from the event); consent decides
   } else if (r && r.hasUpdate) {
     // the update-available event already toasted; start pulling the zip now
     await PH().updates.download();

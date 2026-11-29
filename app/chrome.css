@@ -1019,3 +1019,12 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 /* ---- traffic chip (status bar) ---- */
 .status-item.traffic { color: var(--text-faint); }
 .status-item.traffic:empty { display: none; }
+
+/* ============================================================
+   beta.8: LAN sync surfaces + pills used by the sync tab
+   ============================================================ */
+.pill.accent { background: var(--accent-dim); color: var(--accent-strong); border: 1px solid var(--accent-line); border-radius: var(--radius-pill); padding: 1px 9px; font-size: 10.5px; }
+.pill.muted { background: var(--surface-2); color: var(--text-faint); border: 1px solid var(--border); border-radius: var(--radius-pill); padding: 1px 9px; font-size: 10.5px; }
+.row .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); flex-shrink: 0; }
+.row .dot.on { background: var(--success); box-shadow: 0 0 6px rgba(95, 189, 139, 0.6); }
+.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }

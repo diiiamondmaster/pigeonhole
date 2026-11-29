@@ -103,11 +103,11 @@ function downloadFile(url, dest, onProgress) {
 function createUpdater(send, hooks = {}) {
   const st = {
     phase: 'idle', current: app.getVersion(), channel: 'stable',
-    latest: null, hasUpdate: false, size: 0, isPrerelease: false,
+    latest: null, hasUpdate: false, size: 0, isPrerelease: false, isDowngrade: false,
     assetName: '', assetUrl: '', zipPath: null, error: null, _applied: false
   };
   const pendingFile = () => path.join(app.getPath('userData'), 'pending-update.json');
-  const snap = () => ({ current: st.current, latest: st.latest, hasUpdate: st.hasUpdate, size: st.size, channel: st.channel, prerelease: st.isPrerelease, phase: st.phase, error: st.error, zipReady: !!(st.zipPath && fs.existsSync(st.zipPath)) });
+  const snap = () => ({ current: st.current, latest: st.latest, hasUpdate: st.hasUpdate, size: st.size, channel: st.channel, prerelease: st.isPrerelease, downgrade: st.isDowngrade, phase: st.phase, error: st.error, zipReady: !!(st.zipPath && fs.existsSync(st.zipPath)) });
   const GH_HEADERS = { 'User-Agent': 'pigeonhole-updater', 'Accept': 'application/vnd.github+json' };
 
   // ---- detached helper: waits for exit, unzips over the program folder ----
@@ -139,7 +139,7 @@ function createUpdater(send, hooks = {}) {
   // beta channel: the newest release of ANY kind - prereleases included, but
   // a newer stable release also qualifies, so the beta user never lags behind.
   async function check({ silent = false, channel } = {}) {
-    st.phase = 'checking'; st.error = null;
+    st.phase = 'checking'; st.error = null; st.isDowngrade = false;
     try {
       const ch = channel || (typeof hooks.getChannel === 'function' ? hooks.getChannel() : null) || 'stable';
       st.channel = ch;
@@ -165,7 +165,14 @@ function createUpdater(send, hooks = {}) {
       st.assetUrl = asset.browser_download_url;
       st.size = asset.size || 0;
       st.hasUpdate = isNewer(tag, st.current);
-      if (st.hasUpdate) send('update-available', { current: st.current, latest: st.latest, size: st.size, channel: st.channel, prerelease: st.isPrerelease });
+      // settling back on stable: the running build is NEWER than the latest
+      // stable release (a beta with the toggle now off). Offer the step
+      // DOWN as a deliberate choice - it applies exactly like an update.
+      st.isDowngrade = !st.hasUpdate && ch === 'stable' && isNewer(st.current, tag);
+      if (st.hasUpdate || st.isDowngrade) {
+        st.hasUpdate = true;
+        send('update-available', { current: st.current, latest: st.latest, size: st.size, channel: st.channel, prerelease: st.isPrerelease, downgrade: st.isDowngrade });
+      }
     } catch (e) {
       st.error = e.message; st.hasUpdate = false;
       if (!silent) send('update-error', { message: e.message });
@@ -185,7 +192,7 @@ function createUpdater(send, hooks = {}) {
       send('update-download-progress', { pct: 0 });
       await downloadFile(st.assetUrl, dest, (pct) => send('update-download-progress', { pct }));
       st.zipPath = dest; st.phase = 'ready';
-      fs.writeFileSync(pendingFile(), JSON.stringify({ zip: dest, version: st.latest, size: st.size, at: Date.now() }), 'utf8');
+      fs.writeFileSync(pendingFile(), JSON.stringify({ zip: dest, version: st.latest, size: st.size, at: Date.now(), downgrade: !!st.isDowngrade }), 'utf8');
       send('update-ready', { current: st.current, latest: st.latest, size: st.size });
     } catch (e) {
       st.phase = 'idle'; st.error = e.message;
@@ -224,7 +231,7 @@ function createUpdater(send, hooks = {}) {
     try {
       if (!fs.existsSync(pendingFile())) return;
       const p = JSON.parse(fs.readFileSync(pendingFile(), 'utf8'));
-      if (!p.zip || !fs.existsSync(p.zip) || !isNewer(p.version, st.current)) {
+      if (!p.zip || !fs.existsSync(p.zip) || (!isNewer(p.version, st.current) && !p.downgrade)) {
         fs.rmSync(pendingFile(), { force: true });   // already applied or zip gone
         return;
       }
@@ -245,7 +252,7 @@ function createUpdater(send, hooks = {}) {
   }
 
   async function autoCheck() {
-    try { const r = await check({ silent: true }); if (r.hasUpdate) await download(); } catch { }
+    try { const r = await check({ silent: true }); if (r.hasUpdate && !r.downgrade) await download(); } catch { }
   }
 
   return { check, download, install, autoCheck, reconcilePending, applyPendingOnQuit, snap };

@@ -51,17 +51,24 @@ adds on top:
   recency trail - a bar that shrinks and fades the further back in your
   switching history it is. The trail's length follows your workspace count:
   few workspaces, short trails.
-- **Cross-device sync that never goes backwards.** One sealed file -
-  workspaces, identities, vault passwords, tabs, history, mail backups,
-  settings - written into a folder you already trust (Syncthing, Dropbox, a
-  USB stick). Every device pointing at that folder merges the newest state
-  per workspace, and deletions are tombstoned, so an older snapshot can
-  never roll a newer one back. Sealed with your passphrase (scrypt +
-  AES-256-GCM); the folder only ever sees ciphertext. One-off moves work
-  too: export a full bundle or a single workspace from its settings, import
-  on the other machine. Settings → Sync. (Site logins themselves stay in
-  each machine's Chromium profiles; the identities and passwords travel, so
-  you just sign in once on a new device.)
+- **Cross-device sync over your network, never backwards.** Devices
+  running Pigeonhole on the same network find each other and sync
+  directly - workspaces, identities, vault passwords, tabs, history, mail
+  backups, settings, all of it. No folder to babysit, no cloud, no server:
+  the app itself is the sync engine. Every frame is sealed with your
+  shared passphrase (scrypt + AES-256-GCM) - a device without it cannot
+  even handshake. Virtual networks work too: on Tailscale (or any VPN with
+  direct addressing) pair once by address and the devices stay in step.
+  Merges are last-writer-wins per workspace with deletion tombstones, so
+  an older peer can never roll a newer one back. One-off moves by file
+  (full bundle or a single workspace) still work when there is no shared
+  network. Settings → Sync. (Site logins themselves stay in each machine's
+  Chromium profiles; the identities and passwords travel, so you sign in
+  once per site on a new device.) A **VPN/Tailscale fix** also rides in
+  this build: the app watches its network interfaces and, when one
+  changes (VPN up/down), re-applies every workspace proxy and holds proxy
+  rotation while the network settles - the old behaviour where a VPN
+  appearing broke every exit is gone.
 - **Keyboard-first switching.** `Ctrl+K` searches open tabs across every
   workspace and jumps straight there; `Ctrl+Tab` cycles workspaces in
   most-recently-used order (the same order the tile trails encode), and

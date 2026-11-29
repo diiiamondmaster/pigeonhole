@@ -149,7 +149,13 @@ async function main() {
     const { browser, page, elec } = await bootApp('/api/old');
     await page.waitForTimeout(6000);   // delay 600ms + generous margin
     const evs = await page.evaluate(() => (window.__upd || []).map(e => e.type));
-    check('no update events on an older release', (evs || []).length === 0, JSON.stringify(evs));
+    // beta.8 semantics: current NEWER than the stable latest is now a
+    // DOWNGRADE OFFER (consent-required), never a silent nothing and never
+    // an auto-download
+    check('an older release is offered only as a consent downgrade', (evs || []).join(',') === 'update-available', JSON.stringify(evs));
+    const snap = await page.evaluate(() => window.pigeonhole.updates ? null : null);
+    const noAutoDl = await page.evaluate(() => (window.__upd || []).every(e => e.type !== 'update-download-progress' && e.type !== 'update-ready'));
+    check('the downgrade never auto-downloads', noAutoDl === true, JSON.stringify(evs));
     elec.kill(); try { await browser.close(); } catch { }
     await sleep(800);
   }
@@ -208,7 +214,11 @@ async function main() {
     const { browser, page, elec } = await bootApp('/api/old', '/api/list');
     await page.waitForTimeout(6000);
     const evs = await page.evaluate(() => (window.__upd || []).map(e => e.type));
-    check('no update events with beta off', (evs || []).length === 0, JSON.stringify(evs));
+    // beta.8: beta off + older stable = downgrade offer on the stable feed;
+    // the pre-release LIST feed is still never consulted (only one event,
+    // from the stable endpoint, and it is the downgrade)
+    const payload = await page.evaluate(() => (window.__upd || []).find(e => e.type === 'update-available')?.payload);
+    check('with beta off only the stable downgrade offer arrives', (evs || []).join(',') === 'update-available' && payload && payload.downgrade === true, JSON.stringify({ evs, payload }));
     elec.kill(); try { await browser.close(); } catch { }
     await sleep(800);
   }

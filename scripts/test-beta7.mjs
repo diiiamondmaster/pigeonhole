@@ -18,6 +18,7 @@
 //   S11 PiP path degrades gracefully with no video
 //   S12 Settings renders the Sync tab and the App lock card
 import http from 'http';
+import net from 'net';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -299,48 +300,99 @@ async function main() {
     check('the right PIN unlocks in place', r.right === true && r.unlocked);
   }
 
-  // ============ S8: cross-device sync ============
-  console.log('\n== S8. cross-device sync (sealed bundle, never backwards) ==');
+  // ============ S8: cross-device sync (LAN engine, beta.8 transport) ============
+  console.log('\n== S8. LAN sync: setup, wire protocol, never backwards ==');
   {
     const PASS = 'seal-me-7';
-    const st1 = await ev(async ([dir, pass]) => window.pigeonhole.sync.setup(dir, pass), [SYNC_DIR, PASS]);
-    check('sync setup enables folder mode', st1 && st1.enabled === true, JSON.stringify(st1));
-    const bundleFile = path.join(SYNC_DIR, 'pigeonhole-sync.bundle');
-    await sleep(2600);   // write debounce
-    check('the sealed bundle file exists in the folder', fs.existsSync(bundleFile) && fs.statSync(bundleFile).size > 400, 'size=' + (fs.existsSync(bundleFile) ? fs.statSync(bundleFile).size : 0));
+    const PORT = 47951;
+    const st1 = await ev(async ([pass, port]) => {
+      const a = await window.pigeonhole.lan.setup(pass, 'Device A');
+      const b = await window.pigeonhole.lan.setPort(port);
+      return b;
+    }, [PASS, PORT]);
+    check('LAN sync setup enables the engine', st1 && st1.enabled === true, JSON.stringify(st1 && { enabled: st1.enabled }));
+    check('the engine listens on the chosen port', st1 && st1.listening === true && st1.port === PORT, JSON.stringify(st1 && st1.port));
 
-    // ---- peer with NEWER data: rename wsA, bump its clock, drop the bundle ----
-    // main/sync.js is CommonJS: reach its seal/unseal through createRequire
+    // speak the wire protocol directly: a raw TCP "peer" with the right
+    // passphrase, sending a STALE workspace bundle (older clock) and then
+    // a NEWER one - the merge rules must hold over the network
     const { createRequire } = await import('node:module');
     const req = createRequire(import.meta.url);
-    const syncCore = req(path.join(ROOT, 'main', 'sync.js'));
-    const cur = syncCore.unseal(fs.readFileSync(bundleFile), PASS);
-    const newer = JSON.parse(JSON.stringify(cur));
-    const peerWs = newer.workspaces.find(w => w.id === wsA);
-    peerWs.name = 'peer-newer-name';
-    peerWs.updatedAt = Date.now() + 1000;
-    fs.writeFileSync(bundleFile, syncCore.seal(newer, PASS));
-    await ev(async () => window.pigeonhole.sync.syncNow());
-    await ev(async () => { const { refresh } = await import('/js/state.js'); await refresh(); });
-    const nameAfterNewer = await ev(async ([wsId]) => (await import('/js/state.js')).ws(wsId).name, [wsA]);
-    check('a NEWER peer bundle merges in (rename applied)', nameAfterNewer === 'peer-newer-name', nameAfterNewer);
+    const core = req(path.join(ROOT, 'main', 'sync.js'));
+    const wire = (sock, obj) => {
+      const body = core.seal(obj, PASS);
+      const head = Buffer.alloc(4); head.writeUInt32BE(body.length, 0);
+      sock.write(Buffer.concat([head, body]));
+    };
+    const mkFrame = (obj) => {
+      const body = core.seal(obj, PASS);
+      const head = Buffer.alloc(4); head.writeUInt32BE(body.length, 0);
+      return Buffer.concat([head, body]);
+    };
+    const talk = (frames) => new Promise((resolve) => {
+      const sock = net.connect({ host: '127.0.0.1', port: PORT, timeout: 4000 });
+      const out = [];
+      let buf = Buffer.alloc(0);
+      sock.on('connect', () => { for (const f of frames) sock.write(f); });
+      sock.on('data', (c) => {
+        buf = Buffer.concat([buf, c]);
+        while (buf.length >= 4) {
+          const len = buf.readUInt32BE(0);
+          if (buf.length < 4 + len) return;
+          try { out.push(core.unseal(buf.subarray(4, 4 + len), PASS, { any: true })); } catch { }
+          buf = buf.subarray(4 + len);
+        }
+      });
+      sock.on('error', () => resolve(out));
+      setTimeout(() => { sock.destroy(); resolve(out); }, 2200);
+    });
+    const hello = mkFrame({ kind: 'hello', device: 'dev-rawpeer0001', name: 'RawPeer', port: 59999, time: Date.now() });
+    const manifest = mkFrame({ kind: 'manifest', device: 'dev-rawpeer0001', name: 'RawPeer', rev: 5, settingsAt: 0, ws: {}, deleted: {} });
 
-    // ---- peer with OLDER data: must change nothing ----
-    const stale = JSON.parse(JSON.stringify(newer));
-    const staleWs = stale.workspaces.find(w => w.id === wsA);
-    staleWs.name = 'stale-old-name';
-    staleWs.updatedAt = Date.now() - 500000;
-    fs.writeFileSync(bundleFile, syncCore.seal(stale, PASS));
-    const r2 = await ev(async () => window.pigeonhole.sync.syncNow());
+    // 1. peer with an OLDER 'ws-1': must change nothing
+    const cur = await ev(async ([wsId]) => (await import('/js/state.js')).ws(wsId).name, [wsA]);
+    // build the stale bundle properly: copy ws with an old updatedAt
+    const snapBefore = await ev(async ([wsId]) => {
+      const S = await import('/js/state.js');
+      const w = S.ws(wsId);
+      return { id: w.id, name: w.name, updatedAt: w.updatedAt, num: w.num, hue: w.hue, group: w.group };
+    }, [wsA]);
+    const staleBundle = {
+      bundle: 'pigeonhole-sync', v: 1, device: 'dev-rawpeer0001', exportedAt: Date.now(), nextWsNum: 9,
+      tabs: { [wsA]: [] }, history: { [wsA]: [] }, deleted: {},
+      workspaces: [{ id: wsA, num: snapBefore.num, name: 'stale-peer-name', hue: snapBefore.hue, identity: null, accounts: [], quickLinks: [], proxy: null, group: snapBefore.group, createdAt: 1, updatedAt: (snapBefore.updatedAt || Date.now()) - 500000, secrets: null, backups: [] }]
+    };
+    const r1 = await talk([hello, manifest, mkFrame({ kind: 'ws', bundle: staleBundle })]);
     await ev(async () => { const { refresh } = await import('/js/state.js'); await refresh(); });
     const nameAfterStale = await ev(async ([wsId]) => (await import('/js/state.js')).ws(wsId).name, [wsA]);
-    check('an OLDER bundle changes nothing (never backwards)', nameAfterStale === 'peer-newer-name', JSON.stringify({ nameAfterStale, merged: r2 && r2.merged }));
-    // wrong passphrase on the FILE itself (read via node)
-    let wrongRejected = false;
-    try { syncCore.unseal(fs.readFileSync(bundleFile), 'wrong-pass'); } catch { wrongRejected = true; }
-    check('a wrong passphrase cannot open the bundle', wrongRejected);
-    const dis = await ev(async () => window.pigeonhole.sync.disable());
-    check('sync can be stopped again', dis && dis.enabled === false, JSON.stringify(dis));
+    check('an OLDER peer bundle changes nothing over the wire', nameAfterStale === cur, JSON.stringify({ cur, nameAfterStale }));
+
+    // 2. peer with a NEWER clock: the rename merges in
+    const newerBundle = JSON.parse(JSON.stringify(staleBundle));
+    newerBundle.workspaces[0].name = 'peer-newer-name';
+    newerBundle.workspaces[0].updatedAt = Date.now() + 1000;
+    await talk([hello, manifest, mkFrame({ kind: 'ws', bundle: newerBundle })]);
+    await ev(async () => { const { refresh } = await import('/js/state.js'); await refresh(); });
+    const nameAfterNewer = await ev(async ([wsId]) => (await import('/js/state.js')).ws(wsId).name, [wsA]);
+    check('a NEWER peer bundle merges in over the wire', nameAfterNewer === 'peer-newer-name', nameAfterNewer);
+
+    // 3. wrong passphrase: the raw peer cannot even handshake
+    const bad = await new Promise((resolve) => {
+      const sock = net.connect({ host: '127.0.0.1', port: PORT, timeout: 3000 });
+      let closedByPeer = false;
+      sock.on('connect', () => {
+        const body = core.seal({ kind: 'hello', device: 'dev-badpass99', name: 'Evil', port: 1, time: 1 }, 'WRONG-pass');
+        const head = Buffer.alloc(4); head.writeUInt32BE(body.length, 0);
+        sock.write(Buffer.concat([head, body]));
+      });
+      sock.on('close', () => { closedByPeer = true; resolve(closedByPeer); });
+      sock.on('error', () => resolve(closedByPeer));
+      setTimeout(() => { sock.destroy(); resolve(closedByPeer); }, 2500);
+    });
+    check('a wrong-passphrase peer is refused', bad === true);
+
+    const dis = await ev(async () => window.pigeonhole.lan.disable());
+    check('LAN sync can be stopped again', dis && dis.enabled === false, JSON.stringify(dis));
   }
 
   // ============ S9: traffic meter ============

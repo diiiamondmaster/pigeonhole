@@ -19,14 +19,19 @@ contextBridge.exposeInMainWorld('pigeonhole', {
     clearData: (wsId) => invoke('ph:ws-clear-data', wsId),
     setGroup: (wsId, group) => invoke('ph:ws-set-group', wsId, group)
   },
+  lan: {
+    status: () => invoke('ph:lan-status'),
+    setup: (passphrase, deviceName) => invoke('ph:lan-setup', { passphrase, deviceName }),
+    disable: () => invoke('ph:lan-disable'),
+    syncNow: () => invoke('ph:lan-sync-now'),
+    setName: (name) => invoke('ph:lan-set-name', name),
+    setPort: (port) => invoke('ph:lan-set-port', port),
+    addPeer: (addr) => invoke('ph:lan-add-peer', addr),
+    removePeer: (id) => invoke('ph:lan-remove-peer', id)
+  },
   sync: {
-    status: () => invoke('ph:sync-status'),
-    setup: (dir, passphrase) => invoke('ph:sync-setup', { dir, passphrase }),
-    disable: () => invoke('ph:sync-disable'),
-    syncNow: () => invoke('ph:sync-now'),
     exportFile: (passphrase, wsId) => invoke('ph:sync-export-file', { passphrase, wsId: wsId || null }),
-    importFile: (passphrase) => invoke('ph:sync-import-file', { passphrase }),
-    pickDir: () => invoke('ph:sync-pick-dir')
+    importFile: (passphrase) => invoke('ph:sync-import-file', { passphrase })
   },
   lock: {
     status: () => invoke('ph:lock-status'),
