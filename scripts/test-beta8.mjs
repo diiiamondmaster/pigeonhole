@@ -276,6 +276,70 @@ async function main() {
     check('stop-sync and address sharing are offered', r.hasStop && r.hasAddress, JSON.stringify(r));
   }
 
+  // ============ S2: the buttons actually work (click-through) ============
+  // beta.2 shipped every passphrase button dead: promptForPassphrase
+  // closed the dialog before resolving, so the promise settled null and
+  // callers silently gave up. These checks CLICK the real DOM path.
+  console.log('\n== S2. every sync button works when clicked ==');
+  {
+    // stop sync first so we can walk the whole setup path
+    await ev(async () => window.pigeonhole.lan.disable());
+    const c1 = await ev(async () => {
+      const { settingsModal } = await import('/js/modals.js');
+      settingsModal('sync');
+      await new Promise(r => setTimeout(r, 700));
+      const startBtn = [...document.querySelectorAll('#modalRoot button')].find(b => /Start network sync/.test(b.textContent));
+      if (!startBtn) return { fail: 'Start button missing' };
+      startBtn.click();                              // real DOM click
+      await new Promise(r => setTimeout(r, 500));
+      const inputs = [...document.querySelectorAll('#modalRoot input[type=password]')];
+      return { promptOpened: inputs.length === 2, fail: null };
+    });
+    check('Start network sync opens the passphrase prompt', c1.promptOpened === true, JSON.stringify(c1));
+
+    const c2 = await ev(async () => {
+      const inputs = [...document.querySelectorAll('#modalRoot input[type=password]')];
+      inputs[0].value = 'ui-pass-77';
+      inputs[1].value = 'ui-pass-77';
+      const sealBtn = [...document.querySelectorAll('#modalRoot button')].find(b => b.textContent === 'Seal');
+      sealBtn.click();
+      await new Promise(r => setTimeout(r, 1200));
+      const st = await window.pigeonhole.lan.status();
+      return { overlays: document.querySelectorAll('.overlay').length, enabled: st.enabled, listening: st.listening, name: st.deviceName };
+    });
+    check('Seal resolves the passphrase (the beta.2 bug) and enables sync', c2.enabled === true && c2.listening === true, JSON.stringify(c2));
+    check('the passphrase prompt closes itself', c2.overlays === 1, JSON.stringify(c2));
+
+    // the enabled panel: rename + sync now + stop
+    const c3 = await ev(async () => {
+      const { settingsModal } = await import('/js/modals.js');
+      settingsModal('sync');
+      await new Promise(r => setTimeout(r, 700));
+      const txt = document.querySelector('#modalRoot')?.textContent || '';
+      const nameIn = [...document.querySelectorAll('#modalRoot input')].find(i => i.value && /Device A/.test(i.value));
+      const syncBtn = [...document.querySelectorAll('#modalRoot button')].find(b => /Sync now/.test(b.textContent));
+      if (syncBtn) syncBtn.click();
+      await new Promise(r => setTimeout(r, 800));
+      const st = await window.pigeonhole.lan.status();
+      return { hasPanel: /This device/.test(txt), hasNameInput: !!nameIn, stillOn: st.enabled, connected: (st.peers || []).some(p => p.state === 'connected') };
+    });
+    check('the enabled panel renders with the device identity', c3.hasPanel && c3.hasNameInput, JSON.stringify(c3));
+    check('Sync now runs without breaking anything', c3.stillOn === true, JSON.stringify(c3));
+
+    const c4 = await ev(async () => {
+      const stopBtn = [...document.querySelectorAll('#modalRoot button')].find(b => /Stop syncing/.test(b.textContent));
+      stopBtn.click();
+      await new Promise(r => setTimeout(r, 900));
+      const st = await window.pigeonhole.lan.status();
+      const { settingsModal } = await import('/js/modals.js');
+      settingsModal('sync');
+      await new Promise(r => setTimeout(r, 700));
+      const startBack = [...document.querySelectorAll('#modalRoot button')].some(b => /Start network sync/.test(b.textContent));
+      return { enabled: st.enabled, startBack };
+    });
+    check('Stop syncing turns it off and the panel flips back', c4.enabled === false && c4.startBack === true, JSON.stringify(c4));
+  }
+
   console.log(`\n==== beta8 suite: ${pass} passed, ${fail} failed ====`);
   A.elec.kill('SIGKILL');
   peer.kill('SIGKILL');

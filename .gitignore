@@ -23,3 +23,6 @@ Thumbs.db
 *.swp
 .idea/
 .vscode/
+# crash dumps from dev runs (Electron segfaults write 'core' in cwd)
+core
+core.*

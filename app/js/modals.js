@@ -89,8 +89,13 @@ function promptForPassphrase(title, { confirm = false } = {}) {
           label: confirm ? 'Seal' : 'Open', primary: true, onClick: () => {
             if (!a.value || a.value.length < 4) { err.textContent = 'At least 4 characters.'; return false; }
             if (confirm && a.value !== b.value) { err.textContent = 'The two passphrases do not match.'; return false; }
-            modal.close();
+            // settle FIRST, then let openModal's footer wrapper close the
+            // dialog: closing fires onClose -> resolve(null), and a promise
+            // only settles once - resolve(a.value) after close() was a
+            // silent no-op, which is exactly why every passphrase button
+            // in beta.2 (and the old folder sync) did nothing
             resolve(a.value);
+            return true;
           }
         }
       ],

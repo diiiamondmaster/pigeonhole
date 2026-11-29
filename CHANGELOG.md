@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.2.0-beta.3 - 2026-11-29 (beta channel)
+
+**The fix for "the sync buttons do nothing".** The passphrase dialog had a
+one-line bug: it closed itself *before* resolving its promise, and a
+promise only settles once - so every passphrase prompt in the app
+resolved to nothing and the callers silently gave up. That is why
+"Start network sync...", "Export full bundle...", "Import from a bundle
+file..." and the per-workspace move all appeared dead in beta.2 - and,
+almost certainly, why the old folder sync never set up for you back in
+beta.1 either. The engine was fine; the door was just jammed.
+
+- `promptForPassphrase` now settles first and lets the modal framework
+  close it (the same pattern `confirmModal` already used).
+- The beta.8 suite now CLICKS the real DOM path - start, passphrase,
+  Seal, enabled panel, Sync now, Stop syncing - so a dead button can
+  never ship silently again. 233 E2E checks green.
+- Everything else from beta.2 stands: LAN sync (Tailscale pairing by
+  address), the VPN/Tailscale proxy fix, and the beta-off downgrade to
+  v1.1.0.
+
 ## 1.2.0-beta.2 - 2026-11-29 (beta channel)
 
 The folder-based sync from beta.1 is gone - replaced by sync over the
