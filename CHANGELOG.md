@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.2.0-beta.4 - 2026-11-30 (beta channel)
+
+**The sync system, rebuilt around how you actually use it.** The old
+model (any device that knew the passphrase could quietly merge into
+yours, IP boxes, file bundles) is gone. In its place: devices first,
+consent second, direction third.
+
+- **Devices on your network appear on their own.** A discovery list in
+  Settings → Sync shows every Pigeonhole on the same LAN (and on
+  Tailscale/VPN when added by address). Nothing syncs just because two
+  devices can see each other.
+- **Link with the shared secret.** A device's Sync buttons stay greyed
+  out until you type the secret on its card. The secret seals every
+  transfer; an unlinked device can never push anything to you.
+- **Sync FROM / Sync TO, with an overwrite warning.** Each direction is
+  an explicit click behind an "are you sure - this overwrites" confirm.
+  The sync is TOTAL and directional: workspaces, identities, vault
+  passwords, tabs, history, settings AND per-workspace cookies - so
+  pages open already signed in on the receiving device.
+- **The IP box that cleared itself is dead.** The sync panel no longer
+  re-renders its inputs; only the device rows refresh, so typing is
+  never clobbered mid-word.
+- **Wake from sleep no longer kills every proxy.** `powerMonitor`
+  resume/unlock forces a proxy revalidation and rotation sweep instead
+  of trusting stale connections.
+- **Restart keeps you signed in.** Tab URLs persist on every navigation
+  (not just app-level ones), and pending tab saves flush on close - no
+  more logging into everything again after a relaunch.
+- **No more loading-bar pulse.** Re-applying an unchanged proxy config
+  is now a no-op; pool sweeps show a quiet "checking exits…" chip in
+  the bottom-left instead of reloading your pages.
+- File-transfer sync (Export/Import bundle) is fully removed - the
+  network sync covers it.
+
 ## 1.2.0-beta.3 - 2026-11-29 (beta channel)
 
 **The fix for "the sync buttons do nothing".** The passphrase dialog had a
