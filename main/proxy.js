@@ -21,21 +21,29 @@ function proxyRulesFor(cfg) {
   return `http=${host}:${port};https=${host}:${port}`;
 }
 
+// The rules a session currently carries (mirrored, because Electron does
+// not expose a getter). Keyed by session object identity.
+const appliedRules = new WeakMap();
+
 // Apply (or clear) the proxy of a workspace onto its session.
-async function applyWorkspaceProxy(wsId, ses) {
+// NO-OP WHEN UNCHANGED: session.setProxy() makes Chromium reload every
+// live page in the session - calling it again with the same rules was the
+// "loading bar pulses every few seconds" bug (the interface watcher +
+// pool supervisor re-apply proxies periodically). Only a real config
+// change (or an explicit reset to break a stale route) touches the
+// session now.
+async function applyWorkspaceProxy(wsId, ses, { force = false } = {}) {
   const ws = store.getWorkspace(wsId);
   const cfg = ws && ws.proxy && ws.proxy.enabled ? ws.proxy : null;
-  if (!cfg || !proxyRulesFor(cfg)) {
-    await ses.setProxy({ mode: 'direct' });
-    return false;
-  }
-  const bypass = String(cfg.bypass || '').trim();
-  await ses.setProxy({
-    mode: 'fixed_servers',
-    proxyRules: proxyRulesFor(cfg),
-    proxyBypassRules: bypass || '<local>'
-  });
-  return true;
+  const rules = cfg && proxyRulesFor(cfg)
+    ? { mode: 'fixed_servers', proxyRules: proxyRulesFor(cfg), proxyBypassRules: String(cfg.bypass || '').trim() || '<local>' }
+    : { mode: 'direct', proxyRules: '', proxyBypassRules: '' };
+  const prev = appliedRules.get(ses);
+  const same = prev && prev.mode === rules.mode && prev.proxyRules === rules.proxyRules && prev.proxyBypassRules === rules.proxyBypassRules;
+  if (same && !force) return prev.mode === 'fixed_servers';
+  await ses.setProxy(rules);
+  appliedRules.set(ses, rules);
+  return rules.mode === 'fixed_servers';
 }
 
 // Which workspace does this webContents belong to? Session objects don't
@@ -74,10 +82,14 @@ function registerProxyAuthHandler() {
   });
 }
 
-// Route every workspace through its configured proxy at boot.
-async function applyAllProxies(sessionForPartition) {
+// Route every workspace through its configured proxy at boot (or force a
+// route reset after a wake / interface change - force also re-applies
+// UNCHANGED rules, which resets Chromium's stale resolution but does
+// reload the session's live pages: only used when the network really did
+// change underneath us).
+async function applyAllProxies(sessionForPartition, { force = false } = {}) {
   for (const w of store.state.workspaces) {
-    try { await applyWorkspaceProxy(w.id, sessionForPartition('persist:' + w.id)); } catch { }
+    try { await applyWorkspaceProxy(w.id, sessionForPartition('persist:' + w.id), { force }); } catch { }
   }
 }
 

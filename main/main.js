@@ -52,7 +52,9 @@ extensions.setEmitter((type, payload) => {
 });
 
 // ---- single instance ----
-const gotLock = app.requestSingleInstanceLock();
+// E2E hatch: the beta.9 suite runs TWO full GUI instances side by side
+// (A and B). Not set in production; users keep the one-instance guard.
+const gotLock = process.env.PH_MULTI ? true : app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
@@ -267,10 +269,37 @@ app.whenReady().then(async () => {
     const added = (diff.added || []).map(x => x.split('|')[0]);
     const removed = (diff.removed || []).map(x => x.split('|')[0]);
     console.log('[netwatch] interfaces changed:', { added, removed });
-    try { await applyAllProxies(sessionForPartition); } catch (e) { console.error('[netwatch] proxy re-apply failed:', e.message); }
+    // re-apply is a NO-OP for sessions whose rules did not change (see
+    // proxy.js): stale routes still get reset after a VPN flap because the
+    // interface change is exactly when Chromium's resolution goes stale,
+    // but unchanged configs never reload a live page again.
+    try { await applyAllProxies(sessionForPartition, { force: true }); } catch (e) { console.error('[netwatch] proxy re-apply failed:', e.message); }
     try { pool.onNetworkChurn(); } catch { }
     sendEvent('net-changed', { added, removed });
   });
+
+  // ---- sleep/wake recovery (beta.9) ----
+  // After the machine sleeps (lid closed) and wakes, Chromium sessions keep
+  // proxy connections that died while the machine was asleep: every
+  // workspace "thinks" it should work but nothing loads. On resume:
+  //   1. force-reset every session's proxy route (the old sockets are gone)
+  //   2. churn window: probe-based swaps paused, fail streaks forgiven
+  //   3. re-verify assigned exits; dead ones rotate with reload:false
+  //   4. pages that failed while asleep are reloaded by the sweep's
+  //      rotation - pages that still work are never touched
+  const wakeRecover = async (why) => {
+    console.log('[wake] network recovery after', why);
+    try { await applyAllProxies(sessionForPartition, { force: true }); } catch (e) { console.error('[wake] proxy reset failed:', e.message); }
+    try { pool.onNetworkChurn(); } catch { }
+    try { pool.sweepNow(); } catch { }
+    sendEvent('woke-up', { why });
+  };
+  try {
+    const { powerMonitor } = require('electron');
+    powerMonitor.on('resume', () => wakeRecover('resume'));
+    powerMonitor.on('unlock-screen', () => wakeRecover('unlock-screen'));
+    // a long lock often follows a lid-close: treat unlock as a wake too
+  } catch (e) { console.error('[wake] powerMonitor unavailable:', e.message); }
 
   // free proxy pool: load the cached verified exits and warm/refresh as needed
   pool.init();

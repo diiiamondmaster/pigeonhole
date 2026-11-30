@@ -44,6 +44,14 @@ async function boot() {
     else if (S.workspaces()[0]) Tabs.switchWorkspace(S.workspaces()[0].id, { fromBoot: true });
   }
 
+  // closing the app must not lose the current tab state: the debounced
+  // saves (500ms) die with the window, and the main store would persist the
+  // stale list. Flush on the way out AND every 5s as a belt-and-braces
+  // safety net (beforeunload's async invoke is not guaranteed to land).
+  window.addEventListener('beforeunload', () => { try { Tabs.flushAllTabs(); } catch { } });
+  window.addEventListener('pagehide', () => { try { Tabs.flushAllTabs(); } catch { } });
+  setInterval(() => { try { Tabs.flushAllTabs(); } catch { } }, 5000);
+
   initSidebar();
   initToolbar();
   initIdentity();
@@ -178,6 +186,7 @@ function renderTrafficChip() {
   item.title = `Approximate traffic for Workspace ${S.activeWs()?.num || ''} this session (from response/request headers; streams without lengths are undercounted).`;
 }
 
+let POOL_CHECKING = false;
 function renderStatusbar() {
   const w = S.activeWs();
   const proxied = !!(w && w.proxy && w.proxy.enabled);
@@ -195,6 +204,12 @@ function renderStatusbar() {
     el('span', { html: routeText }));
   qs('#statusLeft').replaceChildren(...[
     netItem,
+    POOL_CHECKING ? el('span', {
+      class: 'status-item', title: 'Pigeonhole is checking the free-pool exits (background, nothing reloads)',
+      style: { color: 'var(--text-faint)' }
+    },
+      el('span', { html: icon('globe', 12) }),
+      el('span', { text: 'checking exits\u2026' })) : null,
     el('span', { class: 'status-item traffic', id: 'trafficItem' }),
     ADS_BLOCKED > 0 ? el('span', {
       class: 'status-item ads', title: 'Blocked by Ad Shield this session (click for the menu)'
@@ -281,13 +296,28 @@ function handleEvent({ type, payload }) {
     runScene(payload);
   } else if (type === 'lock-state') {
     setLocked(!!payload.locked);
+  } else if (type === 'pool-sweep') {
+    // quiet bottom-left indicator while exit checks run - no toasts, no
+    // page touches; the statusbar re-renders itself with the new state
+    POOL_CHECKING = payload.phase === 'checking';
+    renderStatusbar();
   } else if (type === 'sync-merged') {
     S.refresh().then(() => { renderSidebar(); renderTopbar(); renderStatusbar(); });
-    toast({
-      title: payload.peerName ? `Synced with ${String(payload.peerName).slice(0, 24)}` : 'Synced from another device',
-      sub: `${payload.adopted || 0} workspace${(payload.adopted || 0) === 1 ? '' : 's'} updated${payload.dropped ? `, ${payload.dropped} deleted` : ''} - nothing went backwards.`,
-      type: 'success', ic: 'check', timeout: 6000
-    });
+    if (payload.error) {
+      toast({ title: 'Sync failed', sub: String(payload.error).slice(0, 120), type: 'error', ic: 'warn', timeout: 7000 });
+    } else if (payload.full) {
+      toast({
+        title: 'Device synced - everything replaced',
+        sub: `${payload.adopted || 0} workspace${(payload.adopted || 0) === 1 ? '' : 's'}, settings and ${payload.cookies || 0} login cookie${(payload.cookies || 0) === 1 ? '' : 's'} now match the other device. Pages open signed in.`,
+        type: 'success', ic: 'check', timeout: 8000
+      });
+    } else {
+      toast({
+        title: 'Synced from another device',
+        sub: `${payload.adopted || 0} workspace${(payload.adopted || 0) === 1 ? '' : 's'} updated${payload.dropped ? `, ${payload.dropped} deleted` : ''} - nothing went backwards.`,
+        type: 'success', ic: 'check', timeout: 6000
+      });
+    }
   } else if (type && type.startsWith('update-')) {
     handleUpdateEvent(type, payload);
   }

@@ -34,6 +34,27 @@ const persist = (wsId) => {
     PH().tabs.save(wsId, list);
   }, 500));
 };
+// did-navigate bursts (redirect chains) should not fire a save each hop:
+// 300ms of quiet, then one save. Same shape as persist, just calmer.
+const persistThrottled = (wsId) => {
+  if (persistTimers.has(wsId)) return;   // a save is already scheduled
+  persistTimers.set(wsId, setTimeout(() => {
+    persistTimers.delete(wsId);
+    const list = (tabs.get(wsId) || []).map(t => ({ id: t.id, url: t.url, title: t.title, favicon: t.favicon, active: t.active, pinned: !!t.pinned }));
+    PH().tabs.save(wsId, list);
+  }, 300));
+};
+// flush every workspace's tabs RIGHT NOW (quit path: the debounced saves
+// would be killed by the window closing - and the main store then persists
+// the STALE tab list, which restored as empty newtabs)
+export function flushAllTabs() {
+  for (const wsId of tabs.keys()) {
+    clearTimeout(persistTimers.get(wsId));
+    persistTimers.delete(wsId);
+    const list = (tabs.get(wsId) || []).map(t => ({ id: t.id, url: t.url, title: t.title, favicon: t.favicon, active: t.active, pinned: !!t.pinned }));
+    PH().tabs.save(wsId, list);
+  }
+}
 
 // closed-tab stack (beta.7): Ctrl+Shift+T and the tab menu's "recently
 // closed" list draw from here. Internal pages are not worth reopening.
@@ -134,6 +155,10 @@ function buildWebview(wsId, tab) {
     const url = safeUrl(wv);
     tab.url = url;
     tab.lastError = null;
+    // the URL is part of the persisted session: a login POST that lands on
+    // /inbox is a did-navigate, and without this the store kept the pre-
+    // login URL (or an empty newtab) - the "signed out after restart" bug
+    persistThrottled(wsId);
     if (/^pigeonhole:\/\//i.test(url)) {
       // internal pages: not history
     } else {

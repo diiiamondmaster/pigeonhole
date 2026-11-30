@@ -1,8 +1,8 @@
-// Pigeonhole sync core (beta.8): the sealed bundle + monotonic merge.
+// Pigeonhole sync core: the sealed bundle + monotonic merge.
 //
-// This module is the BUNDLE ENGINE only - the transport lives elsewhere:
-//   - main/lansync.js carries bundles peer-to-peer over the network
-//   - one-off export/import (below) writes them to files for manual moves
+// This module is the BUNDLE ENGINE only - the transport lives in
+// main/lansync.js (device-to-device over the network; there is no
+// file-transfer sync any more).
 //
 // The bundle: settings, workspaces (identities, vault secrets decrypted),
 // tabs, history, mail backups and deletion tombstones, sealed with a
@@ -18,15 +18,14 @@
 //   - settings merge the same way on settings.updatedAt
 //   - a bundle whose every item is older changes nothing (merge is a no-op)
 //
-// What deliberately does NOT sync: the proxy pool cache (re-verified per
-// machine), ui state (device-local), and Chromium partition data (cookies,
-// site logins) - identities and passwords come over, logins are re-done on
-// the new device with the synced credentials.
+// The full directional sync (lansync syncTo/syncFrom) uses buildBundle() +
+// mergeBundle() as its core, then layers the per-workspace browser
+// sessions (cookies) on top - those live in lansync, not here.
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
-const { app, dialog } = require('electron');
+const { app } = require('electron');
 
 const MAGIC = Buffer.from('PHSYNC10', 'utf8');   // 8 bytes: salt@8, iv@20, tag@32, body@44
 
@@ -247,37 +246,6 @@ function mergeBundle(bundle) {
   return res;
 }
 
-// ---------- one-off bundle files (manual moves without a shared network) ----------
-async function exportToFile({ passphrase, wsId = null, defaultName }) {
-  const win = require('electron').BrowserWindow.getFocusedWindow();
-  const where = await dialog.showSaveDialog(win, {
-    title: wsId ? 'Export workspace bundle' : 'Export Pigeonhole bundle',
-    defaultPath: defaultName || (wsId ? `pigeonhole-workspace.bundle` : 'pigeonhole-full.bundle'),
-    filters: [{ name: 'Pigeonhole bundle', extensions: ['bundle'] }]
-  });
-  if (where.canceled || !where.filePath) return { ok: false };
-  const buf = seal(buildBundle({ onlyWsId: wsId, withBackups: true }), String(passphrase));
-  fs.writeFileSync(where.filePath, buf);
-  return { ok: true, path: where.filePath, bytes: buf.length };
-}
-async function importFromFile({ passphrase }) {
-  const win = require('electron').BrowserWindow.getFocusedWindow();
-  const picked = await dialog.showOpenDialog(win, {
-    title: 'Import a Pigeonhole bundle',
-    filters: [{ name: 'Pigeonhole bundle', extensions: ['bundle'] }],
-    properties: ['openFile']
-  });
-  if (picked.canceled || !picked.filePaths.length) return { ok: false, canceled: true };
-  try {
-    const bundle = unseal(fs.readFileSync(picked.filePaths[0]), String(passphrase));
-    const res = mergeBundle(bundle);
-    if (res.changed) send('state-changed', { reason: 'sync-import', ...res });
-    return { ok: true, path: picked.filePaths[0], ...res };
-  } catch (e) {
-    return { ok: false, error: String(e.message || e) };
-  }
-}
-
 // ---------- lifecycle ----------
 function init(storeRef, sendRef, sessionForPartitionRef) {
   store = storeRef;
@@ -285,4 +253,4 @@ function init(storeRef, sendRef, sessionForPartitionRef) {
   sessionForPartition = sessionForPartitionRef;
 }
 
-module.exports = { init, exportToFile, importFromFile, seal, unseal, buildBundle, mergeBundle };
+module.exports = { init, seal, unseal, buildBundle, mergeBundle };

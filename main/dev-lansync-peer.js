@@ -40,6 +40,26 @@ app.whenReady().then(async () => {
       } else if (act.do === 'add') {
         await lansync.addPeer(act.addr);
         console.log('[peer] added', act.addr);
+      } else if (act.do === 'link') {
+        // link whatever device is visible (or by id when given)
+        const st = lansync.status();
+        const d = (st.devices || []).find(x => !x.linked && (act.id ? x.id === act.id : true));
+        if (!d) return console.log('[peer] link: no unlinked device visible');
+        lansync.linkDevice({ id: d.id, secret: act.secret });
+        console.log('[peer] linked', d.id);
+      } else if (act.do === 'syncTo') {
+        const st = lansync.status();
+        const d = (st.devices || []).find(x => x.linked);
+        if (!d) return console.log('[peer] syncTo: no linked device');
+        const r = await lansync.syncTo(d.id);
+        console.log('[peer] syncTo', JSON.stringify(r));
+      } else if (act.do === 'waitLink') {
+        const t0 = Date.now();
+        while (Date.now() - t0 < 20000) {
+          const st2 = lansync.status();
+          if ((st2.devices || []).some(x => x.linked && x.state === 'connected')) { console.log('[peer] link live'); break; }
+          await new Promise(r2 => setTimeout(r2, 500));
+        }
       } else if (act.do === 'create') {
         const ws = store.createWorkspace({ name: act.name });
         store.save();
@@ -62,6 +82,22 @@ app.whenReady().then(async () => {
         if (!w) return console.log('[peer] tabs: no such ws', act.ws);
         store.saveTabs(w.id, [{ id: 'pt1', url: act.url, title: act.title || 'peer tab', active: true, pinned: !!act.pinned }]);
         console.log('[peer] tabs set', w.id);
+      } else if (act.do === 'cookiecheck') {
+        // read cookies straight from a workspace partition (headless)
+        const w = resolveWs(act.ws);
+        if (!w) return console.log('[peer] cookiecheck: no such ws', act.ws);
+        try {
+          const ses = sfp('persist:' + w.id);
+          const cookies = await ses.cookies.get({});
+          console.log('[peer-cookies]', JSON.stringify({ ws: w.name, count: cookies.length, names: cookies.map(c => c.name) }));
+        } catch (e) { console.log('[peer-cookies] ERR', e.message); }
+      } else if (act.do === 'waitws') {
+        // block until a workspace with this name exists (or 20s)
+        const t0 = Date.now();
+        while (Date.now() - t0 < 20000) {
+          if (store.state.workspaces.some(x => x.name === act.name)) { console.log('[peer] waitws ok', act.name); break; }
+          await new Promise(r2 => setTimeout(r2, 500));
+        }
       } else if (act.do === 'dump') {
         console.log('[peer-dump]', JSON.stringify({
           workspaces: store.state.workspaces.map(w => ({ id: w.id, name: w.name, updatedAt: w.updatedAt, group: w.group, tabs: (store.state.tabs[w.id] || []).map(t => t.url) }))

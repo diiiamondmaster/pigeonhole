@@ -727,6 +727,7 @@ async function sweep() {
   if (st.supervision.sweeping) return;
   st.supervision.sweeping = true;
   st.phase = 'supervising';
+  hook.send('pool-sweep', { phase: 'checking' });   // quiet statusbar indicator
   try {
     st.sweepN++;
     const sup = st.supervision;
@@ -843,6 +844,7 @@ async function sweep() {
   finally {
     st.supervision.sweeping = false;
     st.phase = 'idle';
+    hook.send('pool-sweep', { phase: 'idle' });
   }
 }
 
@@ -1003,4 +1005,4 @@ async function migrate() {
   return n;
 }
 
-module.exports = { init, bind, refresh, status, assign, rotate, heal, bulk, regions, migrate, notePage, sweep, _st: st, onNetworkChurn };
+module.exports = { init, bind, refresh, status, assign, rotate, heal, bulk, regions, migrate, notePage, sweep, sweepNow: sweep, _st: st, onNetworkChurn };

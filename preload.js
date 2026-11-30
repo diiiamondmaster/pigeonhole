@@ -23,15 +23,13 @@ contextBridge.exposeInMainWorld('pigeonhole', {
     status: () => invoke('ph:lan-status'),
     setup: (passphrase, deviceName) => invoke('ph:lan-setup', { passphrase, deviceName }),
     disable: () => invoke('ph:lan-disable'),
-    syncNow: () => invoke('ph:lan-sync-now'),
     setName: (name) => invoke('ph:lan-set-name', name),
     setPort: (port) => invoke('ph:lan-set-port', port),
     addPeer: (addr) => invoke('ph:lan-add-peer', addr),
-    removePeer: (id) => invoke('ph:lan-remove-peer', id)
-  },
-  sync: {
-    exportFile: (passphrase, wsId) => invoke('ph:sync-export-file', { passphrase, wsId: wsId || null }),
-    importFile: (passphrase) => invoke('ph:sync-import-file', { passphrase })
+    link: (id, secret) => invoke('ph:lan-link', { id, secret }),
+    unlink: (id) => invoke('ph:lan-unlink', id),
+    syncFrom: (id) => invoke('ph:lan-sync-from', id),
+    syncTo: (id) => invoke('ph:lan-sync-to', id)
   },
   lock: {
     status: () => invoke('ph:lock-status'),
