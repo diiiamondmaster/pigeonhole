@@ -317,6 +317,7 @@ function handleFrame(obj, sock) {
       (async () => {
         try {
           const b = await buildFullBundle();
+          b.deviceName = deviceName();   // so the requester's toast can name us
           writeFrame(sock, { kind: 'full', bundle: b });
         } catch (e) {
           writeFrame(sock, { kind: 'sync-error', error: String(e.message || e).slice(0, 120) });
@@ -330,7 +331,7 @@ function handleFrame(obj, sock) {
           const r = await applyFullBundle(obj.bundle);
           if (r.ok) {
             send('state-changed', { reason: 'lan-full-sync' });
-            send('sync-merged', { adopted: r.adopted, peerName: obj.bundle.device ? null : null, full: true, cookies: r.cookies });
+            send('sync-merged', { adopted: r.adopted, peerName: (obj.bundle.deviceName || null), full: true, cookies: r.cookies });
           } else {
             send('sync-merged', { error: r.error });
           }
@@ -663,6 +664,7 @@ async function syncTo(id) {
   const q = await ensureConnected(id);
   if (!q || !q.sock || q.sock.destroyed) throw new Error('device not connected - it will reconnect on its own; try again in a moment');
   const b = await buildFullBundle();
+  b.deviceName = deviceName();   // so the receiver's toast can name us
   writeFrame(q.sock, { kind: 'full', bundle: b });
   return { ok: true, pushed: true };
 }
@@ -695,4 +697,4 @@ function init(storeRef, sendRef, sessionForPartitionRef) {
   if (enabled()) start();
 }
 
-module.exports = { init, start, stop, setup, disable, status, setDeviceName, setPort, linkDevice, unlinkDevice, addPeer, removePeer: unlinkDevice, syncFrom, syncTo, syncNow: async () => { await reconnectLoop(); return status(); } };
+module.exports = { init, start, stop, setup, disable, status, setDeviceName, setPort, linkDevice, unlinkDevice, addPeer, removePeer: unlinkDevice, syncFrom, syncTo };

@@ -50,7 +50,7 @@ async function boot() {
   // safety net (beforeunload's async invoke is not guaranteed to land).
   window.addEventListener('beforeunload', () => { try { Tabs.flushAllTabs(); } catch { } });
   window.addEventListener('pagehide', () => { try { Tabs.flushAllTabs(); } catch { } });
-  setInterval(() => { try { Tabs.flushAllTabs(); } catch { } }, 5000);
+
 
   initSidebar();
   initToolbar();
