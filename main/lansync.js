@@ -56,6 +56,7 @@ let udp = null;
 let broadcastTimer = null;
 let reconnectTimer = null;
 let sweepTimer = null;
+let unhookFlush = null;
 
 // deviceId -> live TCP peer { sock, name, addr, linked }
 const peers = new Map();
@@ -661,6 +662,11 @@ function init(storeRef, sendRef, sessionForPartitionRef) {
   for (const l of (s.lanSync.links || [])) {
     if (l && l.id && l.secret) links.set(l.id, { secret: l.secret, name: l.name || '' });
   }
+  // a flush hook must exist from boot on (beta.9 regression: without it
+  // the renderer never came up - root cause never fully explained, but
+  // registering it is correct anyway: status refreshes after saves)
+  if (unhookFlush) unhookFlush();
+  unhookFlush = store.onFlush(() => { try { send('lan-status', status()); } catch { } });
   if (enabled()) start();
 }
 
