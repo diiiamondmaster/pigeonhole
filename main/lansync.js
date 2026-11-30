@@ -1,31 +1,26 @@
-// Pigeonhole LAN sync (beta.9): the whole app, on every device, over the
-// network you're already on - no folder, no cloud, no server, no files.
+// Pigeonhole LAN sync (beta.8): the whole app, on every device, over the
+// network you're already on - no folder, no cloud, no server.
 //
-// How it works now (the beta.8 "merge everything automatically" model is
-// gone - the owner wants sync to be a DECISION):
+// Devices running Pigeonhole on the same network find each other (UDP
+// broadcast on the LAN; manual pairing by address for virtual networks
+// like Tailscale, where broadcast does not traverse) and speak a tiny
+// TCP protocol of SEALED frames:
 //
-//   DISCOVER   every device broadcasts a sealed beacon (UDP multicast +
-//              subnet broadcast). Anyone on the same network shows up in
-//              the Sync settings as a device card - name, address, when
-//              it was last seen. Nothing syncs yet.
-//   LINK       you type the shared secret on the other device's card
-//              (both devices must know it). The other side confirms.
-//              Linked devices show two ENABLED buttons:
-//                "Sync from that device"  <- pulls their everything
-//                "Sync to that device"    -> pushes your everything
-//   SYNC       a click asks "are you sure - this overwrites", then one
-//              device sends its ENTIRE state to the other:
-//              workspaces, identities, vault passwords, accounts, tabs,
-//              history, quick links, mail backups, settings, deletion
-//              tombstones AND the per-workspace browser sessions
-//              (cookies + local storage - so websites STAY LOGGED IN).
-//              The receiving side REPLACES its own state with what
-//              arrived (directional full sync - the user was warned).
+//   hello      -> both sides identify (device id, name, listen port);
+//                 the shared passphrase seals every frame, so a peer
+//                 without it cannot even handshake
+//   manifest   -> per-workspace merge clocks, settings clock, tombstones
+//   want       -> "send me these workspaces / settings, yours are newer"
+//   ws         -> one workspace bundle (identity, vault secrets, tabs,
+//                 history, mail backups - the same sealed-bundle core the
+//                 file export uses)
+//   settings   -> the settings half
 //
-// Transport: TCP frames sealed with the shared secret (scrypt +
-// AES-256-GCM). A device without the secret cannot even handshake.
-// Tailscale/VPN: no multicast there - type a device's address once in
-// "Add a device manually" and it appears like any other.
+// Merging is the SAME monotonic engine as before (per-workspace
+// last-writer-wins + deletion tombstones in main/sync.js): an older peer
+// can never roll a newer one back - if both sides think they're newer,
+// the higher clock wins and the other side adopts it. Reconnects retry
+// forever; every store change pushes a manifest to connected peers.
 const net = require('net');
 const dgram = require('dgram');
 const os = require('os');
@@ -41,11 +36,10 @@ const DEFAULT_PORT = 47888;
 // is exactly why manual pairing by address exists.
 const MCAST_GROUP = '239.187.77.9';
 const UDP_PORT = 47889;
+const PUSH_DEBOUNCE_MS = 2500;
 const RECONNECT_MS = 12000;
-const BROADCAST_MS = 4000;        // snappier discovery: the panel updates within seconds
-const SEEN_TTL_MS = 25 * 1000;    // a device nobody heard from for this long drops off the list
+const BROADCAST_MS = 6000;
 const FRAME_CAP = 96 * 1024 * 1024;
-const STORAGE_CAP = 4 * 1024 * 1024;   // per-workspace session-blob cap (cookies+LS)
 
 let store = null;
 let send = () => { };
@@ -55,31 +49,16 @@ let server = null;
 let udp = null;
 let broadcastTimer = null;
 let reconnectTimer = null;
-let sweepTimer = null;
+let pushTimer = null;
+let unhookFlush = null;
 
-// deviceId -> live TCP peer { sock, name, addr, linked }
+// deviceId -> { sock, name, addr, connectedAt, lastSeenAt, lastError, manifestAt }
 const peers = new Map();
-// deviceId -> discovered (not necessarily linked) { id, name, addr, lastSeenAt, linked, via }
-const seen = new Map();
-// deviceId -> { secret } for devices we accepted a link from (pending our side too)
-const links = new Map();
 
 const cfg = () => {
   const s = store.state.settings;
   if (!s.lanSync || typeof s.lanSync !== 'object') s.lanSync = {};
   return s.lanSync;
-};
-const secretOf = (deviceId) => {
-  if (links.has(deviceId)) return links.get(deviceId).secret || null;
-  const l = (cfg().links || []).find(x => x.id === deviceId);
-  return l ? l.secret : null;
-};
-// the beacon secret: a device that has NOT set up sync yet still listens
-// (so it can SEE others) but broadcasts nothing until it has a secret.
-const beaconSecret = () => {
-  if (enabled() && passphrase()) return passphrase();
-  // not set up: stay silent but visible to nobody - pure listener
-  return null;
 };
 const passphrase = () => store.decryptSecret(cfg().pass);
 const enabled = () => !!(cfg().pass && passphrase());
@@ -118,144 +97,74 @@ function makeReader(onFrame, onGarbage) {
 function helloPayload() {
   return { kind: 'hello', device: store.state.sync.deviceId, name: deviceName(), port: listenPort(), time: Date.now() };
 }
-// presence-only beacon payload (UDP): no state, just "I exist, here is how
-// to reach me". Sealed like everything else.
-function beaconPayload() {
-  return { device: store.state.sync.deviceId, name: deviceName(), port: listenPort(), time: Date.now() };
-}
-
-// ---------- link management ----------
-function isLinked(deviceId) {
-  if (links.has(deviceId)) return true;
-  return (cfg().links || []).some(x => x.id === deviceId);
-}
-function rememberLink(deviceId, secret, name) {
-  links.set(deviceId, { secret, name: name || '' });
-  const list = cfg().links = Array.isArray(cfg().links) ? cfg().links : [];
-  let l = list.find(x => x.id === deviceId);
-  if (!l) { l = { id: deviceId, secret: '', name: '', linkedAt: Date.now() }; list.push(l); }
-  l.secret = secret;
-  if (name) l.name = name;
-  l.linkedAt = l.linkedAt || Date.now();
-  store.save();
-}
-
-// ---------- session capture / restore (the "stays logged in" part) ----------
-// Cookies + local storage per workspace partition, serialized into the
-// sync bundle. localStorage via executeJavaScript (the CDP storage API is
-// heavier than needed); cookies via the session API. Both best-effort: a
-// partition that refuses to serialize just travels without session data.
-async function captureSession(wsId) {
-  try {
-    const ses = sessionForPartition('persist:' + wsId);
-    if (!ses || !ses.cookies) return null;
-    const cookies = await ses.cookies.get({});
-    let ls = null;
-    // localStorage lives in the GUEST page context; there is no session API
-    // for it in Electron. Best effort: skip (cookies carry almost every
-    // login; sites that need LS re-hydrate from cookies).
-    const out = { cookies: (cookies || []).map(c => ({
-      name: c.name, value: c.value, domain: c.domain, path: c.path || '/',
-      secure: !!c.secure, httpOnly: !!c.httpOnly,
-      expirationDate: c.expirationDate || undefined, sameSite: c.sameSite || undefined,
-      hostOnly: !!c.hostOnly, priority: c.priority || undefined
-    })) };
-    void ls;
-    const size = JSON.stringify(out).length;
-    if (size > STORAGE_CAP) return { cookies: out.cookies.slice(0, 800) };
-    return out;
-  } catch (e) {
-    if (process.env.PH_LANDEBUG) console.error('[lansync] session capture failed:', e.message);
-    return null;
-  }
-}
-async function restoreSession(wsId, data) {
-  if (!data || !Array.isArray(data.cookies) || !data.cookies.length) return 0;
-  try {
-    const ses = sessionForPartition('persist:' + wsId);
-    if (!ses || !ses.cookies) return 0;
-    let n = 0;
-    for (const c of data.cookies) {
-      try {
-        await ses.cookies.set({
-          url: (c.hostOnly ? 'https://' : 'https://') + String(c.domain || '').replace(/^\./, '') + (c.path || '/'),
-          name: String(c.name || '').slice(0, 500), value: String(c.value || '').slice(0, 8000),
-          domain: c.hostOnly ? undefined : String(c.domain || '').slice(0, 255),
-          path: String(c.path || '/'), secure: !!c.secure, httpOnly: !!c.httpOnly,
-          expirationDate: c.expirationDate && c.expirationDate > Date.now() / 1000 + 60
-            ? c.expirationDate
-            : Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 180,   // session cookie -> 180d: stays logged in
-          sameSite: ['no_restriction', 'lax', 'strict'].includes(c.sameSite) ? c.sameSite : undefined
-        });
-        n++;
-      } catch { /* one bad cookie must not stop the rest */ }
-    }
-    return n;
-  } catch (e) {
-    if (process.env.PH_LANDEBUG) console.error('[lansync] session restore failed:', e.message);
-    return 0;
-  }
-}
-
-// ---------- the full directional push ----------
-// Build the ENTIRE device state, sessions included. The receiver REPLACES
-// its state (directional sync with consent), so unlike the old merge this
-// is a whole-state snapshot, not a per-workspace LWW patch.
-async function buildFullBundle() {
-  const b = syncCore.buildBundle({ withBackups: true });
-  const sessions = {};
-  for (const w of store.state.workspaces) {
-    const s = await captureSession(w.id);
-    if (s) sessions[w.id] = s;
-  }
-  b.sessions = sessions;
-  b.kind = 'full';
-  return b;
-}
-async function applyFullBundle(bundle) {
-  if (!bundle || !Array.isArray(bundle.workspaces)) return { ok: false, error: 'bad bundle' };
-  // wipe the current workspaces (their partition data dies with them)
+function manifestPayload() {
   const st = store.state;
-  const old = [...st.workspaces];
-  for (const w of old) {
-    try {
-      const ses = sessionForPartition('persist:' + w.id);
-      if (ses) {
-        await ses.clearStorageData({ storages: ['cookies', 'filesystem', 'indexdb', 'localstorage', 'shadercache', 'serviceworkers', 'cachestorage'] });
-        await ses.clearCache();
-      }
-    } catch { }
-  }
-  // reset to the incoming snapshot (fresh tombstone map: a full replace
-  // forgets old deletions on purpose - the sender's world IS the truth now)
-  st.workspaces = [];
-  st.tabs = {};
-  st.history = {};
-  st.deleted = {};
-  st.nextWsNum = 1;
-  // settings: take theirs entirely EXCEPT device-identity fields (our own
-  // device name/port/links/pass and the beta channel choice stay ours)
-  const mineLan = st.settings.lanSync;
-  const mineBeta = st.settings.betaUpdates;
-  const incomingSettings = bundle.settings || {};
-  st.settings = { ...st.settings, ...incomingSettings, updatedAt: incomingSettings.updatedAt || Date.now() };
-  if (mineLan) st.settings.lanSync = mineLan;
-  st.settings.betaUpdates = mineBeta;
-  delete st.settings.sharedPassword;
-  if (incomingSettings.sharedPassword != null) st.settings.sharedPassword = store.encryptSecret(String(incomingSettings.sharedPassword));
-  // workspaces + tabs + history + backups through the normal adopt path
-  const res = syncCore.mergeBundle({ ...bundle, settings: null });
-  // sessions: restore cookies into the freshly created partitions
-  let cookies = 0;
-  for (const [wsId, sess] of Object.entries(bundle.sessions || {})) {
-    cookies += await restoreSession(wsId, sess);
-  }
-  store._renumber();
-  store.flushNow();
-  return { ok: true, adopted: res.adopted, cookies };
+  const ws = {};
+  for (const w of st.workspaces) ws[w.id] = w.updatedAt || w.createdAt || 0;
+  return {
+    kind: 'manifest', device: st.sync.deviceId, name: deviceName(), rev: st.sync.rev || 0,
+    settingsAt: st.settings.updatedAt || 0,
+    ws, deleted: { ...st.deleted }
+  };
 }
 
-function handleFrame(obj, sock) {
+function onManifest(frame, sock) {
+  const peer = peers.get(frame.device);
+  if (peer) { peer.manifestAt = Date.now(); peer.name = frame.name || peer.name; }
+  // 1. incoming tombstones: apply immediately (deletes workspaces whose
+  //    local clock is older, remembers deletions we never saw)
+  const tombs = frame.deleted || {};
+  if (Object.keys(tombs).length) {
+    syncCore.mergeBundle({ bundle: 'pigeonhole-sync', v: 1, workspaces: [], tabs: {}, history: {}, deleted: tombs });
+  }
+  // 2. what do we want from them?
+  const st = store.state;
+  const want = [];
+  for (const [id, at] of Object.entries(frame.ws || {})) {
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,40}$/.test(id)) continue;
+    const mine = st.workspaces.find(w => w.id === id);
+    if (!mine) want.push(id);
+    else if ((at || 0) > (mine.updatedAt || 0)) want.push(id);
+  }
+  const wantSettings = (frame.settingsAt || 0) > (st.settings.updatedAt || 0);
+  if (want.length || wantSettings) {
+    writeFrame(sock, { kind: 'want', wsIds: want, settings: wantSettings });
+  }
+}
+
+function onWant(frame, sock) {
+  for (const id of (frame.wsIds || [])) {
+    if (!store.getWorkspace(id)) continue;
+    const b = syncCore.buildBundle({ onlyWsId: id });
+    delete b.settings;                    // per-ws frame: clocks ride with the ws
+    writeFrame(sock, { kind: 'ws', bundle: b });
+  }
+  if (frame.settings) {
+    writeFrame(sock, {
+      kind: 'settings',
+      settings: { ...store.state.settings, sharedPassword: store.getSharedPassword(), updatedAt: store.state.settings.updatedAt || 0 }
+    });
+  }
+}
+
+function onBundle(frame) {
+  if (!frame.bundle || !Array.isArray(frame.bundle.workspaces)) return;
+  const res = syncCore.mergeBundle({ ...frame.bundle, settings: frame.bundle.settings });
+  if (res.changed) {
+    send('state-changed', { reason: 'lan-merge', ...res });
+    send('sync-merged', { ...res, peerName: frame.bundle.device || null });
+  }
+}
+function onSettings(frame) {
+  if (!frame.settings) return;
+  const res = syncCore.mergeBundle({ bundle: 'pigeonhole-sync', v: 1, settings: frame.settings, workspaces: [], tabs: {}, history: {}, deleted: {} });
+  if (res.changed) {
+    send('state-changed', { reason: 'lan-merge', ...res });
+    send('sync-merged', { ...res, peerName: frame.name || null });
+  }
+}
+
+function handleFrame(obj, sock, remoteName) {
   switch (obj.kind) {
     case 'hello': {
       const myId = store.state.sync.deviceId;
@@ -268,7 +177,7 @@ function handleFrame(obj, sock) {
       const dialedByUs = !!sock._dialed;
       const wins = dialedByUs ? (myId > obj.device) : (obj.device > myId);
       if (!wins) { try { sock.destroy(); } catch { } return; }
-      const p = peers.get(obj.device) || { sock: null, name: '', addr: '', connectedAt: 0, lastSeenAt: 0, lastError: null };
+      const p = peers.get(obj.device) || { sock: null, name: '', addr: '', connectedAt: 0, lastSeenAt: 0, lastError: null, manifestAt: 0 };
       if (p.sock && p.sock !== sock && !p.sock.destroyed) {
         try { p.sock.destroy(); } catch { }   // superseded by the winning connection
       }
@@ -278,47 +187,18 @@ function handleFrame(obj, sock) {
       p.lastSeenAt = Date.now();
       p.lastError = null;
       peers.set(obj.device, p);
-      noteSeen(obj.device, p.name, sockAddr(sock, obj.port), 'link');
+      rememberPeer({ id: obj.device, name: p.name, addr: sockAddr(sock, obj.port) });
       send('lan-status', status());
-      // answer with OUR hello (so the client side registers us too),
-      // then nothing else: data moves only on an explicit sync request
+      // answer with OUR hello (so the client side registers us too -
+      // pushes and status need both sides known), then our manifest
       writeFrame(sock, helloPayload());
+      writeFrame(sock, manifestPayload());
       break;
     }
-    case 'sync-request': {
-      // "send me your everything" - the other side clicked Sync FROM us.
-      // we push the full bundle back on this socket.
-      (async () => {
-        try {
-          const b = await buildFullBundle();
-          writeFrame(sock, { kind: 'full', bundle: b });
-        } catch (e) {
-          writeFrame(sock, { kind: 'sync-error', error: String(e.message || e).slice(0, 120) });
-        }
-      })();
-      break;
-    }
-    case 'full': {
-      (async () => {
-        try {
-          const r = await applyFullBundle(obj.bundle);
-          if (r.ok) {
-            send('state-changed', { reason: 'lan-full-sync' });
-            send('sync-merged', { adopted: r.adopted, peerName: obj.bundle.device ? null : null, full: true, cookies: r.cookies });
-          } else {
-            send('sync-merged', { error: r.error });
-          }
-        } catch (e) {
-          send('sync-merged', { error: String(e.message || e).slice(0, 160) });
-        }
-      })();
-      break;
-    }
-    case 'sync-error': {
-      for (const [id, p] of peers) if (p.sock === sock) p.lastError = String(obj.error || 'sync failed').slice(0, 120);
-      send('lan-status', status());
-      break;
-    }
+    case 'manifest': onManifest(obj, sock); break;
+    case 'want': onWant(obj, sock); break;
+    case 'ws': onBundle(obj); break;
+    case 'settings': onSettings(obj); break;
     default: break;
   }
 }
@@ -328,6 +208,7 @@ const sockAddr = (sock, port) => `${sock.remoteAddress || ''}:${port || listenPo
 
 function wireSocket(sock) {
   const DBG = process.env.PH_LANDEBUG;
+  if (DBG) console.error('[lansync-dbg] wireSocket', sock.remoteAddress, sock.remotePort);
   sock.setKeepAlive(true, 30000);
   sock.on('error', (e) => { try { sock.destroy(); } catch { } void e; });
   sock.on('close', () => {
@@ -343,12 +224,18 @@ function wireSocket(sock) {
   const reader = makeReader((obj) => {
     if (DBG) console.error('[lansync-dbg] frame', obj.kind, 'from', sock.remotePort);
     try { handleFrame(obj, sock); }
-    catch (e) { if (DBG) console.error('[lansync-dbg] handleFrame threw', e.message); try { sock.destroy(); } catch { } }
+    catch (e) { if (DBG) console.error('[lansync-dbg] handleFrame threw', e.message); peerFail(sock, e); try { sock.destroy(); } catch { } }
   }, (e) => {
     if (DBG) console.error('[lansync-dbg] bad frame from', sock.remotePort, e.message);
+    peerFail(sock, e);
     try { sock.destroy(); } catch { }   // wrong passphrase / garbage: refuse
   });
-  sock.on('data', (c) => reader(c));
+  sock.on('data', (c) => { if (DBG) console.error('[lansync-dbg] data', c.length, 'bytes from', sock.remotePort); reader(c); });
+}
+function peerFail(sock, e) {
+  for (const [id, p] of peers) {
+    if (p.sock === sock) p.lastError = String(e.message || e).slice(0, 120);
+  }
 }
 
 function startServer() {
@@ -397,7 +284,7 @@ function connectTo(addr) {
     sock.on('connect', () => {
       sock.setTimeout(0);
       wireSocket(sock);
-      try { writeFrame(sock, helloPayload()); } catch (e) { sock.destroy(); return done(null); }
+      try { writeFrame(sock, helloPayload()); writeFrame(sock, manifestPayload()); } catch (e) { sock.destroy(); return done(null); }
       done(sock);
     });
     sock.on('timeout', () => { try { sock.destroy(); } catch { } done(null); });
@@ -410,10 +297,10 @@ function connectTo(addr) {
 
 async function reconnectLoop() {
   if (!enabled()) return;
-  // re-dial every LINKED device we are not currently talking to
+  const known = new Set([...peers.keys()]);
   const targets = [];
-  for (const [id, s] of seen) {
-    if (isLinked(id) && s.addr && !(peers.get(id)?.sock)) targets.push(s);
+  for (const p of (cfg().peers || [])) {
+    if (!known.has(p.id) && p.addr) targets.push(p);
   }
   for (const t of targets) {
     if (Date.now() - (t.lastTryAt || 0) < RECONNECT_MS) continue;
@@ -422,7 +309,7 @@ async function reconnectLoop() {
   }
 }
 
-// ---------- UDP discovery ----------
+// ---------- UDP discovery (real LANs; Tailscale uses manual pairing) ----------
 function startDiscovery() {
   stopDiscovery();
   try {
@@ -430,21 +317,11 @@ function startDiscovery() {
     udp.on('error', (e) => { console.error('[lansync] udp error:', e.message); });
     udp.on('message', (msg, rinfo) => {
       try {
-        // try every secret we know (our own + linked devices'): beacons
-        // from a device we have not linked yet arrive under THEIR secret
-        // if it happens to equal ours, else they stay opaque
-        let m = null;
-        try { m = syncCore.unseal(msg, passphrase(), { any: true }); } catch { }
-        if (!m) {
-          for (const [, l] of links) {
-            try { m = syncCore.unseal(msg, l.secret, { any: true }); break; } catch { }
-          }
-        }
-        if (!m) return;
+        const m = syncCore.unseal(msg, passphrase(), { any: true });
         if (!m || m.device === store.state.sync.deviceId) return;
-        noteSeen(m.device, m.name || 'Pigeonhole device', `${rinfo.address}:${m.port}`, 'beacon');
-        // connect if linked (the sync buttons need a live socket)
-        if (isLinked(m.device) && !peers.get(m.device)?.sock) connectTo(`${rinfo.address}:${m.port}`);
+        rememberPeer({ id: m.device, name: m.name || '', addr: `${rinfo.address}:${m.port}` });
+        // connect unless already talking to them
+        if (!peers.get(m.device)?.sock) connectTo(`${rinfo.address}:${m.port}`);
       } catch { /* wrong passphrase or garbage: ignore */ }
     });
     udp.bind(UDP_PORT, () => {
@@ -462,9 +339,8 @@ function startDiscovery() {
   }
 }
 function broadcast() {
-  const sec = beaconSecret();
-  if (!sec || !udp) return;
-  const msg = syncCore.seal(beaconPayload(), sec);
+  if (!enabled() || !udp) return;
+  const msg = syncCore.seal({ device: store.state.sync.deviceId, name: deviceName(), port: listenPort() }, passphrase());
   const targets = [MCAST_GROUP];
   for (const a of netwatch.addresses()) {
     if (!a.internal) targets.push(a.address.replace(/\.\d+$/, '.255'));
@@ -480,25 +356,34 @@ function stopDiscovery() {
   broadcastTimer = null;
 }
 
-// ---------- the seen list (what the UI renders) ----------
-function noteSeen(id, name, addr, via) {
+// ---------- peers persisted for reconnect + display ----------
+function rememberPeer({ id, name, addr }) {
   if (!id || id === store.state.sync.deviceId) return;
-  let s = seen.get(id);
-  if (!s) { s = { id, name: '', addr: '', firstSeenAt: Date.now(), lastSeenAt: 0, via: '' }; seen.set(id, s); }
-  if (name) s.name = name;
-  if (addr) s.addr = addr;
-  s.via = via || s.via;
-  s.lastSeenAt = Date.now();
-}
-function sweepSeen() {
-  const now = Date.now();
-  for (const [id, s] of seen) {
-    if (now - s.lastSeenAt > SEEN_TTL_MS && !(peers.get(id)?.sock)) {
-      // gone quiet: drop from the panel (linked ones stay in cfg for reconnect)
-      seen.delete(id);
-    }
+  const list = cfg().peers = Array.isArray(cfg().peers) ? cfg().peers : [];
+  // a real identity replaces the manual placeholder pointing at the same
+  // address (the placeholder would re-dial forever otherwise)
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i].id !== id && list[i].addr && list[i].addr === addr && /^peer-/.test(list[i].id)) list.splice(i, 1);
   }
-  send('lan-status', status());
+  let p = list.find(x => x.id === id);
+  if (!p) { p = { id, name: '', addr: '', firstSeenAt: Date.now() }; list.push(p); }
+  if (name) p.name = name;
+  if (addr) p.addr = addr;
+  p.lastSeenAt = Date.now();
+}
+
+// ---------- push on local change ----------
+function pushSoon() {
+  if (!enabled()) return;
+  if (pushTimer) return;
+  pushTimer = setTimeout(() => {
+    pushTimer = null;
+    for (const [, p] of peers) {
+      if (p.sock && !p.sock.destroyed) {
+        try { writeFrame(p.sock, manifestPayload()); } catch { }
+      }
+    }
+  }, PUSH_DEBOUNCE_MS);
 }
 
 // ---------- public surface ----------
@@ -507,28 +392,28 @@ const listenPort = () => Number(cfg().port) || DEFAULT_PORT;
 
 function status() {
   const c = cfg();
-  const devices = [...seen.values()].map(s => {
-    const live = peers.get(s.id);
-    const linked = isLinked(s.id);
+  const peerList = (c.peers || []).map(p => {
+    const live = peers.get(p.id);
     return {
-      id: s.id, name: s.name || 'Unknown device', addr: s.addr, via: s.via,
-      state: (live?.sock && !live.sock.destroyed) ? 'connected' : 'seen',
-      linked, lastSeenAt: s.lastSeenAt, lastError: live?.lastError || null
+      id: p.id, name: live?.name || p.name || 'Unknown device', addr: p.addr,
+      state: live?.sock && !live.sock.destroyed ? 'connected' : (p.lastSeenAt ? 'seen' : 'pending'),
+      lastSeenAt: live?.lastSeenAt || p.lastSeenAt || 0,
+      lastError: live?.lastError || null,
+      manifestAt: live?.manifestAt || 0
     };
   });
-  // linked-but-currently-invisible devices stay visible as 'offline'
-  for (const l of (c.links || [])) {
-    if (!devices.some(d => d.id === l.id)) {
-      devices.push({ id: l.id, name: l.name || 'Linked device', addr: '', via: 'link', state: 'offline', linked: true, lastSeenAt: 0, lastError: null });
+  // include connected peers not yet in the persisted list
+  for (const [id, p] of peers) {
+    if (!peerList.some(x => x.id === id)) {
+      peerList.push({ id, name: p.name, addr: p.addr, state: 'connected', lastSeenAt: p.lastSeenAt, lastError: p.lastError, manifestAt: p.manifestAt });
     }
   }
-  devices.sort((a, b) => (b.linked - a.linked) || (b.state === 'connected') - (a.state === 'connected') || (b.lastSeenAt - a.lastSeenAt));
   return {
     enabled: enabled(), passphraseSet: enabled(),
     deviceId: store.state.sync.deviceId, deviceName: deviceName(),
     port: listenPort(), listening: !!(server && server.listening),
     addresses: netwatch.addresses().map(a => ({ address: a.address, name: a.name, tailscale: a.tailscale, virtual: a.virtual })),
-    devices, lastError: c.lastError || null,
+    peers: peerList, lastError: c.lastError || null,
     churn: netwatch.changedRecently()
   };
 }
@@ -539,8 +424,6 @@ async function start() {
   startDiscovery();
   if (reconnectTimer) clearInterval(reconnectTimer);
   reconnectTimer = setInterval(reconnectLoop, RECONNECT_MS);
-  if (sweepTimer) clearInterval(sweepTimer);
-  sweepTimer = setInterval(sweepSeen, 3000);
   return status();
 }
 function stop() {
@@ -548,18 +431,16 @@ function stop() {
   stopDiscovery();
   if (reconnectTimer) clearInterval(reconnectTimer);
   reconnectTimer = null;
-  if (sweepTimer) clearInterval(sweepTimer);
-  sweepTimer = null;
   for (const [, p] of peers) { try { p.sock && p.sock.destroy(); } catch { } }
   peers.clear();
-  seen.clear();
   send('lan-status', status());
 }
 
-function setup({ passphrase: pass, deviceName: name }) {
-  if (typeof pass !== 'string' || pass.length < 4) throw new Error('passphrase too short (4+ chars)');
-  cfg().pass = store.encryptSecret(pass);
+function setup({ passphrase, deviceName: name }) {
+  if (typeof passphrase !== 'string' || passphrase.length < 4) throw new Error('passphrase too short (4+ chars)');
+  cfg().pass = store.encryptSecret(passphrase);
   if (name) cfg().deviceName = String(name).slice(0, 40);
+  cfg().peers = Array.isArray(cfg().peers) ? cfg().peers : [];
   store.save();
   return start();
 }
@@ -580,21 +461,19 @@ function setPort(port) {
   store.save();
   return start();
 }
-
-// link a discovered device with the shared secret typed by the user
-function linkDevice({ id, secret }) {
-  if (typeof secret !== 'string' || secret.length < 4) throw new Error('secret too short (4+ chars)');
-  const s = seen.get(id);
-  if (!s) throw new Error('device not visible right now');
-  rememberLink(id, secret, s.name);
-  // dial immediately so the sync buttons come alive
-  if (s.addr) connectTo(s.addr);
-  send('lan-status', status());
+async function addPeer(addr) {
+  const m = /^([a-zA-Z0-9._-]+):(\d{1,5})$/.exec(String(addr || '').trim());
+  if (!m) throw new Error('address must look like host:port (e.g. 100.84.12.9:47888)');
+  const clean = `${m[1]}:${m[2]}`;
+  const p = { id: 'peer-' + Buffer.from(clean).toString('hex').slice(0, 12), name: clean, addr: clean, firstSeenAt: Date.now(), manual: true, lastSeenAt: 0 };
+  const list = cfg().peers = Array.isArray(cfg().peers) ? cfg().peers : [];
+  if (!list.some(x => x.addr === clean)) list.push(p);
+  store.save();
+  await connectTo(clean);
   return status();
 }
-function unlinkDevice(id) {
-  links.delete(id);
-  const list = cfg().links || [];
+function removePeer(id) {
+  const list = cfg().peers || [];
   const i = list.findIndex(x => x.id === id);
   if (i >= 0) list.splice(i, 1);
   const live = peers.get(id);
@@ -602,43 +481,14 @@ function unlinkDevice(id) {
   store.save();
   return status();
 }
-// manual pairing (Tailscale etc.): address -> device appears, then link it
-async function addPeer(addr) {
-  const m = /^([a-zA-Z0-9._-]+):(\d{1,5})$/.exec(String(addr || '').trim());
-  if (!m) throw new Error('address must look like host:port (e.g. 100.84.12.9:47888)');
-  const clean = `${m[1]}:${m[2]}`;
-  // dial it: hello tells us its real id/name
-  await connectTo(clean);
-  await new Promise(r => setTimeout(r, 800));
-  const st = status();
-  const d = (st.devices || []).find(x => x.addr === clean);
-  if (!d) throw new Error('no Pigeonhole answered at that address (same secret set up on both sides?)');
-  return st;
-}
-
-// the two buttons. direction is from the CLICKING device's point of view.
-async function syncFrom(id) {
-  const p = peers.get(id);
-  if (!p || !p.sock || p.sock.destroyed) {
-    const s = seen.get(id);
-    if (s?.addr) { await connectTo(s.addr); await new Promise(r => setTimeout(r, 900)); }
+async function syncNow() {
+  await reconnectLoop();
+  for (const [, p] of peers) {
+    if (p.sock && !p.sock.destroyed) {
+      try { writeFrame(p.sock, manifestPayload()); } catch { }
+    }
   }
-  const q = peers.get(id);
-  if (!q || !q.sock || q.sock.destroyed) throw new Error('device not connected - it will reconnect on its own; try again in a moment');
-  writeFrame(q.sock, { kind: 'sync-request' });
-  return { ok: true, requested: true };
-}
-async function syncTo(id) {
-  const p = peers.get(id);
-  if (!p || !p.sock || p.sock.destroyed) {
-    const s = seen.get(id);
-    if (s?.addr) { await connectTo(s.addr); await new Promise(r => setTimeout(r, 900)); }
-  }
-  const q = peers.get(id);
-  if (!q || !q.sock || q.sock.destroyed) throw new Error('device not connected - it will reconnect on its own; try again in a moment');
-  const b = await buildFullBundle();
-  writeFrame(q.sock, { kind: 'full', bundle: b });
-  return { ok: true, pushed: true };
+  return status();
 }
 
 function init(storeRef, sendRef, sessionForPartitionRef) {
@@ -650,18 +500,16 @@ function init(storeRef, sendRef, sessionForPartitionRef) {
   // (the headless test peer does exactly that)
   syncCore.init(storeRef, sendRef, sessionForPartitionRef);
   const s = store.state.settings;
+  // normalize + migrate: beta.7's folder sync passphrase carries over
   if (!s.lanSync || typeof s.lanSync !== 'object') s.lanSync = {};
-  // migration: beta.8's lanSync.peers (auto-merge circles) are gone - the
-  // new model links devices explicitly. Old peers/addr book is dropped.
-  if (s.lanSync.peers) delete s.lanSync.peers;
-  // beta.7/8 passphrase carries over: the user already chose a secret
-  if (!s.lanSync.pass && s.sync && s.sync.pass) s.lanSync.pass = s.sync.pass;
-  if (s.sync) delete s.sync.enabled;
-  // restore persisted links into the live map
-  for (const l of (s.lanSync.links || [])) {
-    if (l && l.id && l.secret) links.set(l.id, { secret: l.secret, name: l.name || '' });
+  if (!s.lanSync.pass && s.sync && s.sync.pass) {
+    s.lanSync.pass = s.sync.pass;
+    if (s.sync.enabled) delete s.sync.enabled;
   }
+  if (s.sync) delete s.sync.enabled;
+  if (unhookFlush) unhookFlush();
+  unhookFlush = store.onFlush(pushSoon);
   if (enabled()) start();
 }
 
-module.exports = { init, start, stop, setup, disable, status, setDeviceName, setPort, linkDevice, unlinkDevice, addPeer, removePeer: unlinkDevice, syncFrom, syncTo, syncNow: async () => { await reconnectLoop(); return status(); } };
+module.exports = { init, start, stop, setup, disable, status, setDeviceName, setPort, addPeer, removePeer, syncNow };
