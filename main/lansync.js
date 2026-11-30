@@ -116,8 +116,8 @@ function makeReader(onFrame, onGarbage) {
 }
 
 // ---------- protocol ----------
-function helloPayload() {
-  return { kind: 'hello', device: store.state.sync.deviceId, name: deviceName(), port: listenPort(), time: Date.now() };
+function helloPayload(reply) {
+  return { kind: 'hello', device: store.state.sync.deviceId, name: deviceName(), port: listenPort(), time: Date.now(), reply: !!reply };
 }
 // presence-only beacon payload (UDP): no state, just "I exist, here is how
 // to reach me". Sealed like everything else.
@@ -248,8 +248,21 @@ async function applyFullBundle(bundle) {
   const res = syncCore.mergeBundle({ ...bundle, settings: null });
   // sessions: restore cookies into the freshly created partitions
   let cookies = 0;
+  const touched = [];
   for (const [wsId, sess] of Object.entries(bundle.sessions || {})) {
-    cookies += await restoreSession(wsId, sess);
+    const n = await restoreSession(wsId, sess);
+    cookies += n;
+    touched.push(wsId);
+    if (process.env.PH_LANDEBUG) console.error('[lansync-dbg] restored', n, 'cookies into', wsId, '(bundle had', (sess && sess.cookies ? sess.cookies.length : 0) + ')');
+  }
+  // Chromium keeps cookie writes in memory and flushes to sqlite lazily
+  // (~a minute). A crash or quick exit right after a sync would LOSE the
+  // restored logins - force the commit for every partition we touched.
+  for (const wsId of touched) {
+    try {
+      const ses = sessionForPartition('persist:' + wsId);
+      if (ses && ses.cookies && ses.cookies.flushStore) await new Promise(r => ses.cookies.flushStore(() => r()));
+    } catch { }
   }
   store._renumber();
   store.flushNow();
@@ -261,18 +274,28 @@ function handleFrame(obj, sock) {
     case 'hello': {
       const myId = store.state.sync.deviceId;
       if (obj.device === myId) { sock.destroy(); return; }   // self
-      // deterministic single connection: when BOTH sides dial each other
-      // (discovery + manual pairing) exactly one connection must survive,
-      // or the pair flaps forever and frames land on dead sockets. Rule
-      // both sides compute identically: the socket DIALED BY the device
-      // with the greater device id wins.
-      const dialedByUs = !!sock._dialed;
-      const wins = dialedByUs ? (myId > obj.device) : (obj.device > myId);
-      if (!wins) { try { sock.destroy(); } catch { } return; }
-      const p = peers.get(obj.device) || { sock: null, name: '', addr: '', connectedAt: 0, lastSeenAt: 0, lastError: null };
-      if (p.sock && p.sock !== sock && !p.sock.destroyed) {
-        try { p.sock.destroy(); } catch { }   // superseded by the winning connection
+      // symmetric linking FIRST: the hello opened under a secret we know,
+      // so this device belongs to our trust circle - link it now if we
+      // have not, or the single-connection logic below can leave the pair
+      // deadlocked (one side never dials because it never linked).
+      if (!isLinked(obj.device)) {
+        const sec = secretOf(obj.device) || passphrase();
+        if (sec) { try { rememberLink(obj.device, sec, obj.name || ''); } catch { } }
       }
+      const existing = peers.get(obj.device);
+      if (existing && existing.sock && existing.sock !== sock && !existing.sock.destroyed) {
+        // we already talk to this device: exactly one connection must
+        // survive or the pair flaps forever. Deterministic on both sides:
+        // the socket DIALED BY the greater device id wins; the loser is
+        // dropped here (and its owner re-dials below if it ends up with
+        // no live socket).
+        const dialedByUs = !!sock._dialed;
+        const dialedByThem = !dialedByUs;
+        const newWins = dialedByUs ? (myId > obj.device) : (obj.device > myId);
+        if (!newWins) { try { sock.destroy(); } catch { } return; }
+        try { existing.sock.destroy(); } catch { }
+      }
+      const p = existing || { sock: null, name: '', addr: '', connectedAt: 0, lastSeenAt: 0, lastError: null };
       p.sock = sock;
       p.name = obj.name || 'Pigeonhole device';
       p.connectedAt = p.connectedAt || Date.now();
@@ -282,8 +305,10 @@ function handleFrame(obj, sock) {
       noteSeen(obj.device, p.name, sockAddr(sock, obj.port), 'link');
       send('lan-status', status());
       // answer with OUR hello (so the client side registers us too),
-      // then nothing else: data moves only on an explicit sync request
-      writeFrame(sock, helloPayload());
+      // then nothing else: data moves only on an explicit sync request.
+      // reply:true marks the answer - it must not be answered again or
+      // the pair ping-pongs hellos forever (134 in one suite run).
+      if (!obj.reply) writeFrame(sock, helloPayload(true));
       break;
     }
     case 'sync-request': {

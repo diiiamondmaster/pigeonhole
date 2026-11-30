@@ -83,12 +83,19 @@ app.whenReady().then(async () => {
         store.saveTabs(w.id, [{ id: 'pt1', url: act.url, title: act.title || 'peer tab', active: true, pinned: !!act.pinned }]);
         console.log('[peer] tabs set', w.id);
       } else if (act.do === 'cookiecheck') {
-        // read cookies straight from a workspace partition (headless)
+        // read cookies straight from a workspace partition (headless).
+        // Chromium loads the cookie DB asynchronously: poll for a few
+        // seconds so a just-restored partition is not read as empty.
         const w = resolveWs(act.ws);
         if (!w) return console.log('[peer] cookiecheck: no such ws', act.ws);
         try {
           const ses = sfp('persist:' + w.id);
-          const cookies = await ses.cookies.get({});
+          let cookies = [];
+          for (let i = 0; i < 10; i++) {
+            cookies = await ses.cookies.get({});
+            if (cookies.length) break;
+            await new Promise(r2 => setTimeout(r2, 700));
+          }
           console.log('[peer-cookies]', JSON.stringify({ ws: w.name, count: cookies.length, names: cookies.map(c => c.name) }));
         } catch (e) { console.log('[peer-cookies] ERR', e.message); }
       } else if (act.do === 'waitws') {

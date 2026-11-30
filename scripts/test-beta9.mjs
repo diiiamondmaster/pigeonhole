@@ -64,14 +64,14 @@ const site = http.createServer((req, res) => {
   }
 });
 
-async function bootApp(cdp, cfg, name) {
-  fs.rmSync(cfg, { recursive: true, force: true });
+async function bootApp(cdp, cfg, name, { wipe = true } = {}) {
+  if (wipe) fs.rmSync(cfg, { recursive: true, force: true });
   const env = {
     ...process.env,
     PH_E2E: '1', PH_POOL_OFF: '1', PH_NO_TRAFFIC: '1', PH_MULTI: '1',
     PH_APP_URL: `http://127.0.0.1:${APP_PORT}/index.html`,
     XDG_CONFIG_HOME: cfg, DISPLAY: name === 'B' ? ':97' : ':96', ELECTRON_ENABLE_LOGGING: '1',
-    PH_UPDATE_DELAY: '999999',
+    PH_UPDATE_DELAY: '999999', PH_LANDEBUG: '1',
     // two software-rasterized windows at once exhaust the sandbox GPU path;
     // the second instance runs without hardware acceleration
     PH_NO_GPU: name === 'B' ? '1' : ''
@@ -117,14 +117,16 @@ async function main() {
   // B: the headless peer (two GUI windows OOM this sandbox). It runs the
   // SAME main-process stack - store + lansync + sessions; only the window
   // and renderer chrome are absent, which the B-side tests never need.
+  let peerN = 0;
   function bootPeer(peerScript, { wipe = true } = {}) {
     if (wipe) fs.rmSync(CFG_B, { recursive: true, force: true });
-    const env = { ...process.env, PH_E2E: '1', PH_POOL_OFF: '1', PH_NO_GPU: '1', XDG_CONFIG_HOME: CFG_B, DISPLAY: ':96', ELECTRON_ENABLE_LOGGING: '1' };
-    const out = fs.openSync(CFG_B + '-peer.log', 'w');
+    peerN += 1;
+    const env = { ...process.env, PH_E2E: '1', PH_POOL_OFF: '1', PH_NO_GPU: '1', XDG_CONFIG_HOME: CFG_B, DISPLAY: ':96', ELECTRON_ENABLE_LOGGING: '1', PH_LANDEBUG: '1' };
+    const out = fs.openSync(CFG_B + '-peer-' + peerN + '.log', 'w');
     const elec = spawn(path.join(ROOT, 'node_modules/electron/dist/electron'), [path.join(ROOT, 'main', 'dev-lansync-peer.js'), `--peer-script=${JSON.stringify(peerScript)}`, '--no-sandbox'], { env, stdio: ['ignore', out, out] });
     return elec;
   }
-  const peerLog = () => { try { return fs.readFileSync(CFG_B + '-peer.log', 'utf8'); } catch { return ''; } };
+  const peerLog = () => { try { return fs.readFileSync(CFG_B + '-peer-' + peerN + '.log', 'utf8'); } catch { return ''; } };
   await evA(async ([port, pass]) => {
     await window.pigeonhole.lan.setup(pass, 'Device A');
     await window.pigeonhole.lan.setPort(port);
@@ -138,7 +140,14 @@ async function main() {
 
   // A gets a workspace + logs in to the probe site (cookie in the partition)
   await evA(async () => {
-    await window.pigeonhole.workspaces.create({ name: 'A-Workspace-1' });
+    const r = await window.pigeonhole.workspaces.create({ name: 'A-Workspace-1' });
+    // make SURE the new workspace is active: the login cookie must land in
+    // ITS partition or every later cookie check reads the wrong partition
+    const S = await import('/js/state.js');
+    const T = await import('/js/tabs.js');
+    await S.refresh();
+    const w = S.workspaces().find(x => x.name === 'A-Workspace-1');
+    if (w) T.switchWorkspace(w.id);
   });
   await A.page.keyboard.press('Control+T').catch(() => { });
   await sleep(400);
@@ -168,6 +177,15 @@ async function main() {
     return await window.pigeonhole.lan.link(id, secret);
   }, [devB.id, PASS]);
   check('link via IPC succeeds', (linkRes.devices || []).some(d => d.id === devB.id && d.linked), JSON.stringify(linkRes.devices));
+  // the connect needs a moment (tie-break dial-back): poll until the peer
+  // reports connected, then read the card
+  let connState = null;
+  for (let i = 0; i < 20; i++) {
+    await sleep(700);
+    connState = await evA(async (devId) => { const dd = (await window.pigeonhole.lan.status()).devices.find(d => d.id === devId); return dd ? { id: dd.id, state: dd.state, linked: dd.linked } : null; }, devB.id);
+    if (connState && connState.state === 'connected') break;
+  }
+  check('the device is CONNECTED after linking', !!(connState && connState.state === 'connected'), JSON.stringify(connState));
   // UI: the card shows linked + the buttons are enabled
   const uiState = await evA(async () => {
     const { settingsModal } = await import('/js/modals.js');
@@ -222,6 +240,12 @@ async function main() {
   // B: the cookie landed in the partition. The first peer is still running
   // with that partition live - a second, read-only peer round reads the
   // cookies straight from the session store.
+  await sleep(3000);   // let restoreSession finish writing cookies to disk
+  // close the first peer BEFORE reading: it holds the partition's cookie
+  // DB open, and a second Chromium reading the same DB mid-WAL can see a
+  // pre-restore (empty) snapshot. Kill, let the WAL checkpoint, then read.
+  try { peer.kill('SIGKILL'); } catch { }
+  await sleep(1500);
   const cookiePeer = bootPeer([
     { at: 800, do: 'cookiecheck', ws: 'name:A-Workspace-1' }
   ], { wipe: false });
@@ -233,6 +257,11 @@ async function main() {
   }
   try { cookiePeer.kill('SIGKILL'); } catch { }
   check('A\'s login cookie arrived on B (websites stay logged in)', /b9_login/.test(cookieLog) && /A-Workspace-1/.test(cookieLog), cookieLog.slice(-400));
+  // the FIRST peer must die here: as long as it lives, A keeps its socket
+  // to it (same device id) and D4's sync-request would be answered by the
+  // STALE peer with A's own adopted state instead of B's new truth.
+  try { peer.kill('SIGKILL'); } catch { }
+  await sleep(1500);
 
   // ============ D4: directional sync B -> A ============
   console.log('\n== D4. Sync FROM: B replaces A ==');
@@ -256,7 +285,11 @@ async function main() {
     if (aWs.includes('B-New-Truther')) break;
   }
   check('A pulled B\'s newer state', aWs.includes('B-New-Truther'), JSON.stringify(aWs));
-  check('A\'s old workspace is gone (full replace)', !aWs.includes('A-Workspace-1'), JSON.stringify(aWs));
+  // full replace = A's world IS B's world now. B adopted A-Workspace-1
+  // during D3, so it legitimately travels back; what must NOT survive is
+  // any workspace B does not have.
+  const bWsNow = (bStore()?.workspaces || []).map(w => w.name);
+  check('A\'s state is exactly B\'s state (full replace)', bWsNow.length > 0 && aWs.length === bWsNow.length && bWsNow.every(n => aWs.includes(n)), JSON.stringify({ aWs, bWsNow }));
 
   // ============ U1: input stability ============
   console.log('\n== U1. the address box is not clobbered while typing ==');
@@ -353,6 +386,12 @@ async function main() {
 
   // ============ R1: restart persistence ============
   console.log('\n== R1. tabs + cookie survive a clean restart ==');
+  // D4 replaced A's sessions with B's (which never logged in anywhere) -
+  // correct directional-replace behavior. Log in again on A so restart
+  // persistence is tested with a live session, like real usage.
+  await A.page.fill('#addr', `http://127.0.0.1:${SITE_PORT}/login`);
+  await A.page.keyboard.press('Enter');
+  await sleep(2500);
   // navigate A's active tab to /peek (a did-navigate that must persist now)
   await A.page.fill('#addr', `http://127.0.0.1:${SITE_PORT}/peek`);
   await A.page.keyboard.press('Enter');
@@ -368,7 +407,7 @@ async function main() {
   // clean quit + relaunch A
   A.elec.kill('SIGTERM');
   await sleep(2500);
-  const A2 = await bootApp(CDP_A, CFG_A, 'A2');
+  const A2 = await bootApp(CDP_A, CFG_A, 'A2', { wipe: false });   // a RESTART keeps the profile - that is the whole point
   await sleep(3000);
   const afterBoot = await A2.page.evaluate(async () => {
     const S = await import('/js/state.js');
