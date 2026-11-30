@@ -618,24 +618,24 @@ async function addPeer(addr) {
 }
 
 // the two buttons. direction is from the CLICKING device's point of view.
-async function syncFrom(id) {
-  const p = peers.get(id);
-  if (!p || !p.sock || p.sock.destroyed) {
+async function ensureConnected(id) {
+  for (let i = 0; i < 3; i++) {
+    const p = peers.get(id);
+    if (p && p.sock && !p.sock.destroyed) return p;
     const s = seen.get(id);
-    if (s?.addr) { await connectTo(s.addr); await new Promise(r => setTimeout(r, 900)); }
+    if (s?.addr) { await connectTo(s.addr); await new Promise(r => setTimeout(r, 1100)); }
+    else break;
   }
-  const q = peers.get(id);
+  return peers.get(id);
+}
+async function syncFrom(id) {
+  const q = await ensureConnected(id);
   if (!q || !q.sock || q.sock.destroyed) throw new Error('device not connected - it will reconnect on its own; try again in a moment');
   writeFrame(q.sock, { kind: 'sync-request' });
   return { ok: true, requested: true };
 }
 async function syncTo(id) {
-  const p = peers.get(id);
-  if (!p || !p.sock || p.sock.destroyed) {
-    const s = seen.get(id);
-    if (s?.addr) { await connectTo(s.addr); await new Promise(r => setTimeout(r, 900)); }
-  }
-  const q = peers.get(id);
+  const q = await ensureConnected(id);
   if (!q || !q.sock || q.sock.destroyed) throw new Error('device not connected - it will reconnect on its own; try again in a moment');
   const b = await buildFullBundle();
   writeFrame(q.sock, { kind: 'full', bundle: b });
