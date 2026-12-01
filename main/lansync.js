@@ -523,14 +523,22 @@ function startDiscovery() {
     udp.on('error', (e) => { console.error('[lansync] udp error:', e.message); });
     udp.on('message', (msg, rinfo) => {
       // CPU guard: every beacon that opens under a secret costs a scrypt
-      // derivation. Spamming the multicast group from one address must not
-      // buy unlimited derivation - one unseal attempt per address per second,
-      // oversize datagrams dropped outright.
+      // derivation, so garbage must not buy unlimited derivations. The
+      // budget is GLOBAL, not per source: several Pigeonhole instances on
+      // ONE machine (the supported multi-instance setup) share one source
+      // address AND one source port, so per-source limits starve real
+      // peers' beacons. A global refill of 5 derivations/sec is ~10x the
+      // beacon rate of a whole office of devices (one every 4 s each, two
+      // copies via multicast + broadcast), while a flood tops out at a
+      // fraction of one core no matter how many sockets it sprays. Oversize
+      // datagrams drop outright.
       const tNow = Date.now();
+      if (process.env.PH_LANDEBUG) console.error(`[lansync-dbg] beacon ${msg ? msg.length : 0}B from ${rinfo.address}:${rinfo.port}`);
       if (!msg || msg.length > 4096) return;
-      const lastTry = udpRate.get(rinfo.address) || 0;
-      if (tNow - lastTry < 1000) return;
-      udpRate.set(rinfo.address, tNow);
+      const sec = Math.floor((tNow - beaconBudget.t) / 200);
+      if (sec > 0) { beaconBudget.n = Math.min(10, beaconBudget.n + sec); beaconBudget.t = tNow; }
+      if (beaconBudget.n <= 0) { if (process.env.PH_LANDEBUG) console.error('[lansync-dbg] drop: derivation budget exhausted'); return; }
+      beaconBudget.n--;
       try {
         // try every secret we know (our own + linked devices'): beacons
         // from a device we have not linked yet arrive under THEIR secret
@@ -542,7 +550,7 @@ function startDiscovery() {
             try { m = syncCore.unseal(msg, l.secret, { any: true }); break; } catch { }
           }
         }
-        if (!m) return;
+        if (!m) { if (process.env.PH_LANDEBUG) console.error('[lansync-dbg] beacon unsealed: no key fits'); return; }
         if (!m || m.device === store.state.sync.deviceId) return;
         noteSeen(m.device, m.name || 'Pigeonhole device', `${rinfo.address}:${m.port}`, 'beacon');
         // connect if linked (the sync buttons need a live socket)
@@ -599,8 +607,11 @@ function noteSeen(id, name, addr, via) {
 let lastStatusPullAt = 0;
 // connection-rate guard: the server is reachable by anyone on the network;
 // reconnect floods from one address (every connection costs a scrypt on the
-// first bad frame) get temporarily refused instead of derived against
-const udpRate = new Map();       // address -> last beacon-unseal attempt
+// first bad frame) get temporarily refused instead of derived against.
+// Thresholds sit far above legitimate traffic: a linked peer that is still
+// booting retriggers a connect attempt at most once per beacon (every 4 s),
+// so even a handful of flapping peers stays well under the limit.
+const beaconBudget = { t: Date.now(), n: 10 };   // global unseal-derivation budget: refill 5/sec, cap 10
 const connRate = new Map();      // address -> { n, t, until }
 function connAllowed(addr) {
   const t = Date.now();
@@ -608,7 +619,7 @@ function connAllowed(addr) {
   if (r.until > t) return false;
   if (t - r.t > 10000) { r.n = 0; r.t = t; }
   r.n++;
-  if (r.n > 10) { r.until = t + 60000; connRate.set(addr, r); return false; }
+  if (r.n > 30) { r.until = t + 30000; connRate.set(addr, r); return false; }
   connRate.set(addr, r);
   return true;
 }

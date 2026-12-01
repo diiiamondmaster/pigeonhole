@@ -255,7 +255,6 @@ app.whenReady().then(async () => {
 
   registerProtocol(store);
   registerIpc(() => mainWindow, sessionForPartition, store, updater);
-  permissions.init(store, sendEvent);
   initDownloads(() => mainWindow);
   // mail backup capture + the boot-time legacy scan of the Downloads folder
   backups.init((type, payload) => {
@@ -276,6 +275,7 @@ app.whenReady().then(async () => {
   sync.init(store, sendEvent, sessionForPartition);
   lansync.init(store, sendEvent, sessionForPartition);
   applock.init(store, sendEvent);
+  permissions.init(store, sendEvent);
   applock.startIdleWatch();
   if (!process.env.PH_NO_TRAFFIC) traffic.attach(sessionForPartition, store);
 
