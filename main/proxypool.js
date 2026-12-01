@@ -631,6 +631,52 @@ function exitDupes() {
   return out;
 }
 
+// per-workspace route health census for the sidebar status dots:
+//   'direct'  no proxy - traffic leaves under the user's real IP
+//   'ok'      exit is in the verified pool and answered a probe recently
+//   'custom'  user-configured proxy the pool does not monitor (no record,
+//             no judgement - the dot stays green, the tooltip is honest)
+//   'dead'    the exit stopped answering (probe fail streak hit the dead
+//             bar, or the pool dropped it) and the supervisor is finding a
+//             replacement; during an interface-churn window probes say
+//             nothing, so failures are forgiven and nothing reads dead
+//   'unknown' pool-exit route but the pool has not verified anything yet
+//             this session (boot grace) - the renderer shows no dot at all
+// until the first verdict lands
+function exitHealth() {
+  const store = hook.store;
+  if (!store) return [];
+  const inChurn = now() < (st.churnUntil || 0);
+  const byKey = new Map(st.verified.map(v => [keyOf(v), v]));
+  const out = [];
+  for (const w of store.state.workspaces) {
+    const p = w.proxy;
+    if (!p || !p.enabled || !p.host || !p.port) {
+      out.push({ wsId: w.id, state: 'direct' });
+      continue;
+    }
+    const mode = p.mode === 'auto' ? 'auto' : 'custom';
+    const v = byKey.get(`${p.host}:${p.port}`);
+    if (!v) {
+      out.push({
+        wsId: w.id,
+        state: mode === 'auto' ? (st.fetchedAt ? 'dead' : 'unknown') : 'custom',
+        mode
+      });
+      continue;
+    }
+    const dead = !inChurn && ((v.failStreak || 0) >= DEAD_AFTER_STREAK || !freshOk(v));
+    out.push({
+      wsId: w.id,
+      state: dead ? 'dead' : 'ok',
+      mode,
+      country: v.country || p.country || '',
+      latencyMs: Math.round(num(v.ewmaMs, 0)) || num(p.latencyMs, 0) || null
+    });
+  }
+  return out;
+}
+
 // the assignable pool for a region preference:
 //   'any'  -> everything, score-ranked (proximity is already in the score)
 //   'near' -> same-region exits when at least 2 exist, else everything
@@ -1062,4 +1108,4 @@ async function migrate() {
   return n;
 }
 
-module.exports = { init, bind, refresh, status, assign, rotate, heal, bulk, regions, migrate, notePage, sweep, sweepNow: sweep, exitDupes, _st: st, onNetworkChurn };
+module.exports = { init, bind, refresh, status, assign, rotate, heal, bulk, regions, migrate, notePage, sweep, sweepNow: sweep, exitDupes, exitHealth, _st: st, onNetworkChurn };

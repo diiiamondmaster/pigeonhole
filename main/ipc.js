@@ -280,6 +280,7 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
   // duplicate-exit census: which workspaces share one exit address (one
   // public IP) right now - the UI turns this into a non-intrusive warning
   ipcMain.handle('ph:pool-dupes', () => pool.exitDupes());
+  ipcMain.handle('ph:pool-health', () => pool.exitHealth());
 
   // proxy mode switch: 'direct' | 'auto' | 'custom' (custom is applied by the
   // normal ph:ws-set-proxy flow once the user fills the fields)

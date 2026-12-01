@@ -54,7 +54,8 @@ contextBridge.exposeInMainWorld('pigeonhole', {
     heal: (wsId) => invoke('ph:pool-heal', wsId),
     notePage: (wsId, ok) => invoke('ph:pool-note-page', wsId, !!ok),
     bulk: () => invoke('ph:pool-bulk'),
-    dupes: () => invoke('ph:pool-dupes')
+    dupes: () => invoke('ph:pool-dupes'),
+    health: () => invoke('ph:pool-health')
   },
   tabs: { save: (wsId, tabs) => invoke('ph:tabs-save', wsId, tabs) },
   history: { add: (wsId, entry) => invoke('ph:history-add', wsId, entry) },
