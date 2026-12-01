@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.2.0-beta.7 - 2026-12-01 (beta channel)
+
+**The "no silent failures in settings" release.** First autonomous
+maintenance pass: a validation bug fixed, tooling cleaned up, docs synced
+with what actually shipped. Both E2E suites re-verified green on this tree
+(44 + 31 + 22 + 8 checks).
+
+### Fixed
+
+- **A per-site Ad Shield rule with a malformed address saved nothing and
+  said nothing.** The settings handler silently threw away site rules whose
+  origin did not parse - you toggled "pause blocking on this site", it
+  looked saved, and nothing was stored. Malformed origins are now rejected
+  with a clear error, and accepted ones are normalized before they reach
+  the store (path/query stripped, host punycoded), so the rule you see is
+  the rule you get.
+- `scripts/boot-probe.mjs` no longer hardcodes a machine-specific absolute
+  path; it finds the repo from its own location, so it runs from any clone.
+- The committed-but-empty `scripts/quick-ipc-check.mjs` stub is gone.
+
+### Docs
+
+- The roadmap now matches reality: the exit-IP connection test shipped in
+  the 1.2 line, the extension lineup is current (Spell Check, Tracker
+  Shield, Video Speed, Ad Shield - History Guard retired), and what is
+  genuinely still planned (duplicate-IP warning, sidebar status dots) is
+  listed as such.
+
 ## 1.2.0-beta.6 - 2026-12-01 (beta channel)
 
 **The hardening release: same experience, smaller attack surface, less
