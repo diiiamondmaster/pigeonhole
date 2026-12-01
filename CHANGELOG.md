@@ -1,5 +1,60 @@
 # Changelog
 
+## 1.2.0-beta.9 - 2026-12-01 (beta channel)
+
+**The "the sidebar can tell you how your routes are doing" release.** Third
+autonomous maintenance pass: the last planned 1.2-line QoL item (per-tile
+status dots) shipped, and the vault learned to import what the export writes.
+Eight E2E suites green on this tree (44 + 31 + 22 + 8 + 37 + 14 + 20 + 15 =
+191 checks).
+
+### Added
+
+- **Sidebar proxy-health status dots (last planned 1.2-line item).** Every
+  tile now quietly carries the state of its route, on the corner opposite
+  the amber shared-exit dot:
+  - green = the exit is verified healthy (the tooltip names the country and
+    the measured latency);
+  - gray = the workspace is direct - traffic leaves under your real IP;
+  - red, pulsing = the exit stopped answering and the pool is already
+    finding a replacement;
+  - a custom proxy outside the pool stays green with an honest tooltip
+    ("outside the pool, not monitored"); while the pool is still booting
+    nothing is claimed at all.
+  One dot per tile: the amber shared-exit dot wins when both would apply,
+  and the composed tooltip always carries both lines. The dots refresh on
+  every sidebar render, on the pool's own sweep/rotation events, and on a
+  slow fallback interval - a route can die and heal with no UI action.
+  Backed by a new `ph:pool-health` census in the main process that mirrors
+  the supervisor's dead/churn semantics (failures are forgiven during an
+  interface-churn window, so a VPN hop never flashes red).
+
+- **Vault import (JSON).** The counterpart to the existing export: pick a
+  vault-export file and it merges into the workspaces it names. The guards
+  that matter for a file full of plain-text secrets:
+  - an identity only ever fills an EMPTY identity - a live one is never
+    overwritten silently;
+  - accounts upsert per origin + email, so re-importing rotates the stored
+    password instead of duplicating the row;
+  - password-less entries are skipped - an empty string can never clobber
+    a stored secret;
+  - workspace names the file mentions but the store does not have are
+    counted in the report, not guessed at;
+  - the vault header gains an Import button next to Export and the toast
+    reports exactly what was set, updated and skipped.
+
+### Tests
+
+- New `test-dots` suite (20 checks): census verdicts, gray/green/red dots
+  with honest tooltips, the amber-wins rule with a composed tooltip, and
+  the full lifecycle - every fake exit killed turns the tile red with no
+  lying swap while the pool is empty, reviving them heals it back to
+  green. The shared fake-pool harness gained `restart(name)` (rebuild a
+  killed fake on the same port) and the HTTP fakes learned `kill()`.
+- New `test-vault` suite (15 checks): match-and-fill, skip-live-identity,
+  upsert-rotates, unknown names, the empty-password guard, rejection of
+  non-vault JSON, and the imported secret decrypting back exactly.
+
 ## 1.2.0-beta.8 - 2026-12-01 (beta channel)
 
 **The "two identities should not share one IP" release.** Second autonomous

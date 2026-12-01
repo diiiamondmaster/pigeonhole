@@ -16,14 +16,19 @@
   exit address, workspace settings shows a live warning naming the other
   workspace, the custom fields flag a taken address while you type, and
   the sidebar marks the tiles with an amber dot
+- sidebar status dots (1.2.0-beta.9): every tile quietly shows the state
+  of its route - green = verified healthy exit, gray = direct, red
+  (pulsing) = the exit died and the pool is finding a replacement; the
+  amber shared-exit dot wins when both apply, tooltips explain everything
+- vault import (1.2.0-beta.9): a vault-export JSON merges back into the
+  workspaces it names - identities are only filled when empty, accounts
+  upsert per origin + email, password-less entries are skipped
 
-**Still planned for the 1.2 line:**
-
-- status dots on the sidebar tiles
+The 1.2 line is feature-complete; the next stop is the v1.2.0 stable
+promotion once the beta soak gate holds.
 
 ## Later
 
-- Vault import (JSON) to pair with the existing export
 - Per-workspace history management (search + clear ranges)
 - Light theme
 - Workspaces > 9: quick switcher (Ctrl+X style) and sidebar paging hints
