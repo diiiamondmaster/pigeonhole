@@ -18,12 +18,21 @@ import { toast } from './toasts.js';
 // switch.
 const recency = [];
 
-// duplicate-exit hints: which workspaces share an exit address (one public
-// IP). Fetched from the main process pool census and refreshed with every
-// sidebar render; each affected tile carries a small amber dot and the
-// hover tooltip names the other workspace. Nothing blocks the render - the
-// dots appear a moment later when the census answers.
-const dupMap = new Map();   // wsId -> { exit, others: [{ num, name }] }
+// tile hints: two quiet per-tile layers that never block the render - they
+// land a moment later, when the main-process census answers.
+//
+// 1. duplicate-exit hints: which workspaces share an exit address (one
+//    public IP). Each affected tile carries a small amber dot (.ws-dup-dot)
+//    and the tooltip names the other workspace.
+// 2. proxy-health hints: the state of the workspace's route - green dot
+//    (.ok) = verified healthy exit, gray dot (.direct) = no proxy, red dot
+//    (.dead, pulsing) = the exit stopped answering and the pool is finding
+//    a replacement. Custom proxies the pool does not monitor stay green
+//    with an honest tooltip; a booting pool shows nothing at all.
+// The amber shared-exit dot wins when both would apply (one dot per tile);
+// the tooltip always carries both lines.
+const dupMap = new Map();     // wsId -> { exit, others: [{ num, name }] }
+const healthMap = new Map();  // wsId -> { state, mode?, country?, latencyMs? }
 async function refreshDupHints() {
   let dupes = [];
   try { dupes = (await PH().pool.dupes()) || []; } catch { }
@@ -33,19 +42,51 @@ async function refreshDupHints() {
       dupMap.set(m.wsId, { exit: g.exit, others: g.members.filter(x => x.wsId !== m.wsId) });
     }
   }
-  applyDupHints();
+  applyHints();
 }
-function applyDupHints() {
+async function refreshHealthHints() {
+  let hs = [];
+  try { hs = (await PH().pool.health()) || []; } catch { }
+  healthMap.clear();
+  for (const h of hs) healthMap.set(h.wsId, h);
+  applyHints();
+}
+function healthTip(h) {
+  if (h.state === 'direct') return 'Direct connection - no proxy, traffic leaves under your real IP';
+  if (h.state === 'dead') return 'Exit unreachable - the pool is finding a replacement';
+  if (h.state === 'custom') return 'Custom proxy - outside the pool, not monitored';
+  if (h.state === 'ok') {
+    const bits = ['Healthy exit'];
+    if (h.country) bits.push(h.country);
+    if (h.latencyMs) bits.push(`~${h.latencyMs} ms`);
+    return bits.join(' \u00b7 ');
+  }
+  return '';   // 'unknown' - no dot, no claim
+}
+function applyHints() {
   const root = qs('#wsTiles');
   if (!root) return;
   for (const t of root.querySelectorAll('.ws-tile')) {
     const id = t.dataset.ws;
     const hit = dupMap.get(id);
+    const health = healthMap.get(id);
+    // amber shared-exit dot - wins over the health dot, one dot per tile
     let dot = t.querySelector('.ws-dup-dot');
     if (hit) {
       if (!dot) { dot = el('span', { class: 'ws-dup-dot' }); t.append(dot); }
-      t.title = `Shared exit: ${hit.exit} - also used by ${hit.others.map(o => `Workspace ${o.num}${o.name && !/^Workspace \d+$/.test(o.name) ? ` (${o.name})` : ''}`).join(', ')}`;
     } else if (dot) dot.remove();
+    // health dot: shown only when the amber dot is not
+    const cls = health && health.state !== 'unknown' ? health.state === 'ok' || health.state === 'custom' ? 'ok' : health.state : '';
+    let hdot = t.querySelector('.ws-health-dot');
+    if (cls && !hit) {
+      if (!hdot) { hdot = el('span', { class: 'ws-health-dot' }); t.append(hdot); }
+      hdot.className = `ws-health-dot ${cls}`;
+    } else if (hdot) hdot.remove();
+    // composed tooltip: shared exit first, then the route state
+    const parts = [];
+    if (hit) parts.push(`Shared exit: ${hit.exit} - also used by ${hit.others.map(o => `Workspace ${o.num}${o.name && !/^Workspace \d+$/.test(o.name) ? ` (${o.name})` : ''}`).join(', ')}`);
+    if (health) { const tip = healthTip(health); if (tip) parts.push(tip); }
+    t.title = parts.join('\n');
   }
 }
 
@@ -109,7 +150,8 @@ export function renderSidebar() {
   }
 
   applyBars();
-  refreshDupHints();   // async - dots land when the census answers
+  refreshDupHints();     // async - dots land when the census answers
+  refreshHealthHints();  // async - health dots land with it
   requestAnimationFrame(fitColumns);
   applyCollapsed(S.snap()?.ui?.sidebarCollapsed);
 }
@@ -529,7 +571,18 @@ export function initSidebar() {
 
   // proxy state can change without a workspace update (pool rotate, custom
   // save) - re-render covers the tiles, and the dup census rides along
-  bus.on('chrome-updated', () => refreshDupHints());
+  bus.on('chrome-updated', () => { refreshDupHints(); refreshHealthHints(); });
+
+  // the supervisor re-probes exits on its own cadence: a healthy exit can
+  // die (dot turns red) and a replacement can land (back to green) with no
+  // workspace update anywhere - follow the pool's own events, plus a slow
+  // interval so a missed event still heals the dots within a sweep or two
+  try {
+    PH().onEvent(({ type }) => {
+      if (type === 'pool-sweep' || type === 'pool-rotation') refreshHealthHints();
+    });
+  } catch { }
+  setInterval(() => refreshHealthHints(), 45000);
 
   // recency: every activation becomes the head of the trail; the bars of
   // tiles you switch away from fade one step per later switch. The active

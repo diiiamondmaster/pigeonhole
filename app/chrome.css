@@ -149,6 +149,31 @@ img { -webkit-user-drag: none; }
   pointer-events: none;
 }
 
+/* proxy-health hint: a small dot on the opposite corner carrying the state
+   of the workspace's route - green = verified healthy exit, gray = direct
+   connection, red (pulsing) = the exit stopped answering and the pool is
+   finding a replacement. The amber shared-exit dot wins when both would
+   apply; the tooltip always explains what is showing. */
+.ws-tile .ws-health-dot {
+  position: absolute; top: 4px; right: 4px;
+  width: 7px; height: 7px; border-radius: 50%;
+  pointer-events: none;
+}
+.ws-tile .ws-health-dot.ok {
+  background: var(--success);
+  box-shadow: 0 0 6px rgba(95, 189, 139, 0.5);
+}
+.ws-tile .ws-health-dot.direct { background: var(--text-faint); opacity: 0.75; }
+.ws-tile .ws-health-dot.dead {
+  background: var(--danger);
+  box-shadow: 0 0 6px rgba(226, 99, 91, 0.6);
+  animation: ws-heal-pulse 1.6s ease-in-out infinite;
+}
+@keyframes ws-heal-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
 /* drag-to-reorder affordances */
 .ws-tile.dragging { opacity: 0.55; transform: scale(0.94); }
 .ws-tile.drop-hint { outline: 2px dashed var(--accent); outline-offset: 3px; }
