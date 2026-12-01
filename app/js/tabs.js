@@ -12,6 +12,35 @@ import { toast } from './toasts.js';
 
 const NTP = (wsId) => `pigeonhole://newtab?ws=${wsId}`;
 
+// ---------- error-page URL helpers ----------
+// Chromium canonicalizes pigeonhole://error?code=.. to pigeonhole://error/?..
+// A tab parked on the error page carries its real target in the url= param -
+// the only way to get it back out (a plain reload() would reload the error
+// page itself, which is exactly the "reload button does nothing" complaint).
+const ERROR_URL_RE = /^pigeonhole:\/\/error\/?(?:[?#]|$)/i;
+function isErrorUrl(u) { return ERROR_URL_RE.test(u || ''); }
+function errorTarget(u) {
+  if (!isErrorUrl(u)) return null;
+  const m = /[?&]url=([^&]*)/.exec(u || '');
+  if (!m) return null;
+  try {
+    const t = decodeURIComponent(m[1]);
+    return /^https?:\/\//i.test(t) ? t : null;
+  } catch { return null; }
+}
+
+// network-flavoured load failures: proxy/tunnel/SOCKS errors, timeouts,
+// resets, refusals, unreachable addresses, unresolved names. Certificate
+// problems (-200s), user aborts (-3) and "the machine is offline" (-106) are
+// NOT: no exit swap ever fixes those, and rotating on them churns the route.
+// The actual rotation decision is probe-gated in the main process (a quick
+// liveness check of the assigned exit) - this list only decides WHO to ask.
+const NET_ERR_CODES = [-100, -101, -102, -103, -104, -105, -107, -109, -118, -120, -121, -130, -131, -133, -137];
+const NET_ERR_DESC = /proxy|socks|tunnel|timed?\s*out|network\s*changed|connection|resolve|unreachable/i;
+function isNetFlavoured(e) {
+  return NET_ERR_CODES.includes(e.errorCode) || NET_ERR_DESC.test(String(e.errorDescription || ''));
+}
+
 // keep the address-bar suggestions fresh without hammering IPC on every title change
 const refreshSoon = debounce(() => { S.refresh().then(() => bus.emit('history-refreshed')); }, 900);
 
@@ -21,10 +50,62 @@ const tabs = new Map();         // wsId -> [{id,url,title,favicon,active,loading
 let tabSeq = 0;
 const newTabId = () => 't' + Date.now().toString(36) + (tabSeq++).toString(36);
 
-const persist = debounce((wsId) => {
-  const list = (tabs.get(wsId) || []).map(t => ({ id: t.id, url: t.url, title: t.title, favicon: t.favicon, active: t.active }));
-  PH().tabs.save(wsId, list);
-}, 500);
+// per-workspace debounce: a single shared timer would let a change in
+// workspace B CANCEL workspace A's still-pending save (rapid multi-workspace
+// switching left stale tab lists in the store - and duplicate-workspace
+// copied them). One timer per workspace id instead.
+const persistTimers = new Map();
+const persist = (wsId) => {
+  clearTimeout(persistTimers.get(wsId));
+  persistTimers.set(wsId, setTimeout(() => {
+    persistTimers.delete(wsId);
+    const list = (tabs.get(wsId) || []).map(t => ({ id: t.id, url: t.url, title: t.title, favicon: t.favicon, active: t.active, pinned: !!t.pinned }));
+    PH().tabs.save(wsId, list);
+  }, 500));
+};
+// did-navigate bursts (redirect chains) should not fire a save each hop:
+// 300ms of quiet, then one save. Same shape as persist, just calmer.
+const persistThrottled = (wsId) => {
+  if (persistTimers.has(wsId)) return;   // a save is already scheduled
+  persistTimers.set(wsId, setTimeout(() => {
+    persistTimers.delete(wsId);
+    const list = (tabs.get(wsId) || []).map(t => ({ id: t.id, url: t.url, title: t.title, favicon: t.favicon, active: t.active, pinned: !!t.pinned }));
+    PH().tabs.save(wsId, list);
+  }, 300));
+};
+// flush every workspace's tabs RIGHT NOW (quit path: the debounced saves
+// would be killed by the window closing - and the main store then persists
+// the STALE tab list, which restored as empty newtabs)
+export function flushAllTabs() {
+  for (const wsId of tabs.keys()) {
+    clearTimeout(persistTimers.get(wsId));
+    persistTimers.delete(wsId);
+    const list = (tabs.get(wsId) || []).map(t => ({ id: t.id, url: t.url, title: t.title, favicon: t.favicon, active: t.active, pinned: !!t.pinned }));
+    PH().tabs.save(wsId, list);
+  }
+}
+
+// closed-tab stack (beta.7): Ctrl+Shift+T and the tab menu's "recently
+// closed" list draw from here. Internal pages are not worth reopening.
+const closedStacks = new Map();   // wsId -> [{url,title,favicon,pinned}]
+const CLOSED_CAP = 10;
+function rememberClosed(wsId, t) {
+  if (!t || !/^https?:/i.test(t.url || '')) return;
+  const st = closedStacks.get(wsId) || closedStacks.set(wsId, []).get(wsId);
+  st.unshift({ url: t.url, title: t.title || '', favicon: t.favicon || null, pinned: !!t.pinned });
+  if (st.length > CLOSED_CAP) st.length = CLOSED_CAP;
+}
+export function closedList(wsId) { return (closedStacks.get(wsId) || []).slice(0, CLOSED_CAP); }
+export function undoClose(wsId) {
+  const st = closedStacks.get(wsId) || [];
+  const item = st.shift();
+  if (!item) return null;
+  const t = createTab(wsId, { url: item.url, active: true });
+  t.title = item.title || '';
+  t.favicon = item.favicon || null;
+  render(wsId);
+  return t;
+}
 
 // ---------- containers ----------
 export function containerFor(wsId) { return containers.get(wsId); }
@@ -53,10 +134,13 @@ export function restoreWorkspace(wsId, storedTabs, { lazy = false } = {}) {
   mountWorkspace(wsId);
   const list = (storedTabs || []).map(t => ({
     id: t.id || newTabId(),
-    // NTP tabs are always re-pointed at this workspace so the page gets the right data
-    url: !t.url || /^pigeonhole:\/\/newtab/.test(t.url) ? NTP(wsId) : t.url,
+    // NTP tabs are always re-pointed at this workspace so the page gets the right data;
+    // a tab that was parked on the error page restores to its REAL target - a
+    // relaunch should never come back to a stale error page (the "open the app
+    // and every tab is an error" complaint)
+    url: !t.url || /^pigeonhole:\/\/newtab/.test(t.url) ? NTP(wsId) : (errorTarget(t.url) || t.url),
     title: t.title || '',
-    favicon: t.favicon || null, active: !!t.active, loading: false,
+    favicon: t.favicon || null, active: !!t.active, pinned: !!t.pinned, loading: false,
     suspended: true, domReady: false, zoom: 1
   }));
   if (!list.length) list.push(makeTab(wsId, { url: NTP(wsId), active: true }));
@@ -103,6 +187,10 @@ function buildWebview(wsId, tab) {
     const url = safeUrl(wv);
     tab.url = url;
     tab.lastError = null;
+    // the URL is part of the persisted session: a login POST that lands on
+    // /inbox is a did-navigate, and without this the store kept the pre-
+    // login URL (or an empty newtab) - the "signed out after restart" bug
+    persistThrottled(wsId);
     if (/^pigeonhole:\/\//i.test(url)) {
       // internal pages: not history
     } else {
@@ -176,24 +264,26 @@ function buildWebview(wsId, tab) {
       const q = `pigeonhole://error?code=${encodeURIComponent(e.errorCode)}&desc=${encodeURIComponent(e.errorDescription || '')}&url=${encodeURIComponent(target)}`;
       try { wv.loadURL(q); } catch { wv.setAttribute('src', q); }
     };
-    // free-pool auto-heal: a proxy-flavoured failure on an auto-routed
-    // workspace rotates the exit and retries before showing an error page
-    const proxyish = /proxy|socks|tunnel/i.test(String(e.errorDescription || '')) || [-130, -131, -133, -137].includes(e.errorCode);
-    if (proxyish) {
+    // free-pool auto-heal: any NETWORK-flavoured failure on an auto-routed
+    // workspace gets one quick exit probe before anything is shown. A dead
+    // exit rotates and the failed page retries itself at its exact URL (both
+    // for the active tab and background ones); a still-healthy exit means
+    // the failure is the site's own (timeout on a slow day, refused, bad
+    // DNS) and goes straight to the honest error page. Blindly rotating
+    // healthy exits for dead sites churned routes for nothing.
+    if (isNetFlavoured(e)) {
       const ws = S.ws(wsId);
       if (ws && ws.proxy && ws.proxy.mode === 'auto') {
         PH().pool.heal(wsId).then((r) => {
           if (r && r.rotated) {
-            // proxy-applied reloads the active tab of this workspace; if it
-            // is not active, force it from here
             const url = e.validatedURL || tab.url || safeUrl(wv);
-            try { if (!isActiveTab(wsId, tab)) wv.loadURL(url); } catch { }
+            try { wv.loadURL(url); } catch { }
             toast({ title: 'Exit rotated automatically', sub: 'The free-pool exit for this workspace died - Pigeonhole swapped it and retried.', type: 'info', ic: 'globe', timeout: 6000 });
           } else {
             showErrorPage();
           }
         }).catch(() => showErrorPage());
-        return;   // hold off the error page until the rotation resolves
+        return;   // hold off the error page until the probe resolves
       }
     }
     showErrorPage();
@@ -248,6 +338,7 @@ export function closeTab(wsId, tabId) {
   const i = l.findIndex(t => t.id === tabId);
   if (i === -1) return;
   const [closed] = l.splice(i, 1);
+  rememberClosed(wsId, closed);
   const c = containers.get(wsId);
   const wv = c?.views.get(tabId);
   if (wv) { try { wv.remove(); } catch { } c.views.delete(tabId); }
@@ -323,22 +414,43 @@ export function reload(wsId) {
   if (!wv || !t) return;
   let cur = '';
   try { cur = wv.getURL() || ''; } catch { }
-  if (/^pigeonhole:\/\/error\//i.test(cur)) {
-    let target = '';
-    const m = /[?&]url=([^&]*)/.exec(cur);
-    if (m) { try { target = decodeURIComponent(m[1]); } catch { } }
-    if (target && /^https?:\/\//i.test(target)) {
-      t.lastError = null;
-      t.url = target;
-      loadWebview(wv, t);
-      render(wsId);
-      return;
-    }
+  const target = errorTarget(cur);
+  if (target) {
+    t.lastError = null;
+    t.url = target;
+    loadWebview(wv, t);
+    render(wsId);
+    return;
   }
   try { wv.reload(); } catch {
     // the webview is not interactive yet (still attaching): re-apply src
     try { wv.setAttribute('src', t.url || NTP(wsId)); } catch { }
   }
+}
+
+// Auto-retry after an exit rotation: every tab of this workspace parked on
+// the error page goes back to its real target. Supervisor swaps are
+// reload:false on purpose (rendered pages keep working) - without this the
+// tab that already failed stayed on the error page until manually reloaded,
+// which is exactly the "I have to hit reload all the time" complaint.
+export function retryFailedTabs(wsId) {
+  const c = containers.get(wsId);
+  if (!c) return 0;
+  let n = 0;
+  for (const t of tabs.get(wsId) || []) {
+    const wv = c.views.get(t.id);
+    if (!wv) continue;
+    let cur = '';
+    try { cur = wv.getURL() || ''; } catch { continue; }
+    const target = errorTarget(cur);
+    if (target) {
+      t.lastError = null;
+      t.url = target;
+      try { wv.loadURL(target); n++; } catch { }
+    }
+  }
+  if (n) render(wsId);
+  return n;
 }
 export function canGoBack(wsId) { try { return !!webviewOf(wsId)?.canGoBack(); } catch { return false; } }
 export function canGoForward(wsId) { try { return !!webviewOf(wsId)?.canGoForward(); } catch { return false; } }
@@ -379,6 +491,25 @@ export function switchWorkspace(wsId, { fromBoot = false } = {}) {
   PH().ui.set({ activeWsId: wsId });
 }
 
+// Full-sync reconciliation (beta.10): a Sync FROM replaced the whole store -
+// workspaces and tab lists changed underneath the live DOM. Destroy every
+// container and rebuild from the fresh snapshot (the active workspace reloads
+// once; the rest mount lazily on first open, exactly like a boot). Without
+// this, the replaced workspaces' containers and webviews kept running under
+// the sidebar forever while the visible state pretended to be the new one.
+export function reconcileWorkspaces() {
+  const ids = S.workspaces().map(w => w.id);
+  for (const id of [...containers.keys()]) destroyWorkspace(id);
+  let active = S.getActiveWsId();
+  if (!active || !ids.includes(active)) active = ids[0] || null;
+  if (!active) return;
+  S.setActiveWsId(active);
+  for (const id of ids) {
+    if (id !== active) restoreWorkspace(id, S.tabsFor(id), { lazy: true });
+  }
+  switchWorkspace(active);
+}
+
 // ---------- tab strip rendering ----------
 export function render(wsId) {
   // a drag in progress owns the strip; rebuilding it mid-drag would detach
@@ -394,7 +525,7 @@ export function render(wsId) {
         ? el('span', { class: 'fav' }, el('img', { src: t.favicon, alt: '' }))
         : el('span', { class: 'fav', html: icon(t.url.startsWith('pigeonhole://') ? 'grid' : 'globe', 13) }));
     const tab = el('div', {
-      class: `tab ${t.active ? 'active' : ''} ${t.loading ? 'loading' : ''} ${t.suspended ? 'suspended' : ''}`,
+      class: `tab ${t.active ? 'active' : ''} ${t.loading ? 'loading' : ''} ${t.suspended ? 'suspended' : ''} ${t.pinned ? 'pinned' : ''}`,
       role: 'tab', 'aria-selected': t.active ? 'true' : 'false',
       title: t.title || t.url,
       'data-tab': t.id,
@@ -405,8 +536,9 @@ export function render(wsId) {
       fav,
       el('span', { class: 'title', text: t.title || (t.url.startsWith('pigeonhole://newtab') ? 'New Tab' : t.url) }),
       el('span', {
-        class: 'close', html: icon('close', 12), title: 'Close tab',
-        onclick: (e) => { e.stopPropagation(); closeTab(wsId, t.id); }
+        class: 'close', html: icon(t.pinned ? 'pin' : 'close', 12),
+        title: t.pinned ? 'Unpin tab' : 'Close tab',
+        onclick: (e) => { e.stopPropagation(); t.pinned ? togglePin(wsId, t.id) : closeTab(wsId, t.id); }
       })
     );
     strip.append(tab);
@@ -499,6 +631,24 @@ function initTabDrag() {
   strip.addEventListener('pointercancel', finish);
 }
 
+// pinned tabs (beta.7): compact favicon-first tabs at the strip's left;
+// exempt from "close others". Pinning moves the tab to the front of the
+// pinned block, unpinning parks it after the last pinned tab.
+export function togglePin(wsId, tabId) {
+  const l = tabs.get(wsId) || [];
+  const i = l.findIndex(t => t.id === tabId);
+  if (i === -1) return;
+  const [t] = l.splice(i, 1);
+  t.pinned = !t.pinned;
+  if (t.pinned) l.unshift(t);
+  else {
+    const lastPin = l.reduce((acc, x, idx) => x.pinned ? idx : acc, -1);
+    l.splice(lastPin + 1, 0, t);
+  }
+  render(wsId);
+  persist(wsId);
+}
+
 export function moveTab(wsId, tabId, dir) {
   const l = tabs.get(wsId) || [];
   const i = l.findIndex(t => t.id === tabId);
@@ -512,14 +662,29 @@ export function moveTab(wsId, tabId, dir) {
 
 function tabMenu(e, wsId, tabId) {
   const l = tabs.get(wsId) || [];
-  showMenu(e.clientX, e.clientY, [
-    { label: 'Move left', icon: 'chevL', action: () => moveTab(wsId, tabId, -1) },
-    { label: 'Move right', icon: 'chevR', action: () => moveTab(wsId, tabId, 1) },
-    { sep: true },
-    { label: 'Reload tab', icon: 'reload', action: () => { activateTab(wsId, tabId); reload(wsId); } },
-    { label: 'Close other tabs', icon: 'close', action: () => { for (const t of [...l]) if (t.id !== tabId) closeTab(wsId, t.id); } },
-    { sep: true },
-    { label: 'Close tab', icon: 'close', kbd: 'Ctrl+W', danger: true, action: () => closeTab(wsId, tabId) }
-  ]);
+  const t = l.find(x => x.id === tabId);
+  const closed = closedList(wsId);
+  const items = [];
+  if (t && !t.pinned) {
+    items.push({ label: 'Move left', icon: 'chevL', action: () => moveTab(wsId, tabId, -1) });
+    items.push({ label: 'Move right', icon: 'chevR', action: () => moveTab(wsId, tabId, 1) });
+  }
+  items.push({ label: t && t.pinned ? 'Unpin tab' : 'Pin tab', icon: 'pin', action: () => togglePin(wsId, tabId) });
+  items.push({ sep: true });
+  items.push({ label: 'Reload tab', icon: 'reload', action: () => { activateTab(wsId, tabId); reload(wsId); } });
+  items.push({ label: 'Close other tabs', icon: 'close', action: () => { for (const x of [...l]) if (x.id !== tabId && !x.pinned) closeTab(wsId, x.id); } });
+  if (closed.length) {
+    items.push({ sep: true });
+    items.push({
+      label: `Reopen closed tab — ${(closed[0].title || closed[0].url).slice(0, 30)}`,
+      icon: 'clock', kbd: 'Ctrl+Shift+T', action: () => undoClose(wsId)
+    });
+    for (const c of closed.slice(1, 4)) {
+      items.push({ label: `Reopen: ${(c.title || c.url).slice(0, 40)}`, icon: 'history', action: () => createTab(wsId, { url: c.url, active: true }) });
+    }
+  }
+  items.push({ sep: true });
+  items.push({ label: 'Close tab', icon: 'close', kbd: 'Ctrl+W', danger: true, action: () => closeTab(wsId, tabId) });
+  showMenu(e.clientX, e.clientY, items);
 }
 initTabDrag();

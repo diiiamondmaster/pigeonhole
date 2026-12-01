@@ -93,3 +93,22 @@ toasts, the pool around you is genuinely thin at the moment. Things to try:
 - Check *usable / weak* counts in Settings -> Network: a large *weak* number
   means many candidates can ping but not carry pages right now; the app
   already refuses to assign those while real exits exist.
+
+## My other device does not show up in Settings -> Sync
+
+Both devices need sync turned on with the SAME shared secret (the secret is
+also the encryption key - devices with different secrets cannot see each
+other). Same-network discovery takes a few seconds. On Tailscale, ZeroTier
+or a VPN there is no broadcast: use "Add a device manually" with the
+address shown on the other device (the Tailscale 100.x.y.z one is the
+stable choice). Locked-down hotel/cafe Wi-Fi sometimes blocks device-to-
+device traffic entirely - a VPN like Tailscale is the workaround.
+
+## I synced, but a website asked me to log in again
+
+The sync carries cookies, but some sites bind their session to the device
+(IP, fingerprint) and ask again - nothing can be done about those. Also
+note the direction you picked: "Sync FROM" replaces THIS device with the
+other one's state, including its logins; anything that only existed here
+is gone after the overwrite confirmation. There is no merge in between -
+a sync is always one device's truth, on purpose.

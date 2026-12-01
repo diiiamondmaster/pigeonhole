@@ -16,7 +16,35 @@ contextBridge.exposeInMainWorld('pigeonhole', {
     setProxy: (wsId, cfg) => invoke('ph:ws-set-proxy', wsId, cfg),
     setProxyMode: (wsId, mode, region) => invoke('ph:ws-proxy-mode', wsId, mode, region),
     testProxy: (wsId, url) => invoke('ph:ws-test-proxy', wsId, url),
-    clearData: (wsId) => invoke('ph:ws-clear-data', wsId)
+    clearData: (wsId) => invoke('ph:ws-clear-data', wsId),
+    setGroup: (wsId, group) => invoke('ph:ws-set-group', wsId, group)
+  },
+  lan: {
+    status: () => invoke('ph:lan-status'),
+    setup: (passphrase, deviceName) => invoke('ph:lan-setup', { passphrase, deviceName }),
+    disable: () => invoke('ph:lan-disable'),
+    setName: (name) => invoke('ph:lan-set-name', name),
+    setPort: (port) => invoke('ph:lan-set-port', port),
+    addPeer: (addr) => invoke('ph:lan-add-peer', addr),
+    link: (id, secret) => invoke('ph:lan-link', { id, secret }),
+    unlink: (id) => invoke('ph:lan-unlink', id),
+    syncFrom: (id) => invoke('ph:lan-sync-from', id),
+    syncTo: (id) => invoke('ph:lan-sync-to', id)
+  },
+  lock: {
+    status: () => invoke('ph:lock-status'),
+    setPin: (pin) => invoke('ph:lock-set-pin', pin),
+    clearPin: () => invoke('ph:lock-clear-pin'),
+    lock: () => invoke('ph:lock-lock'),
+    unlock: (pin) => invoke('ph:lock-unlock', pin),
+    activity: () => invoke('ph:lock-activity'),
+    setPolicy: (patch) => invoke('ph:lock-set-policy', patch)
+  },
+  traffic: {
+    get: () => invoke('ph:traffic-get')
+  },
+  permissions: {
+    decide: (id, allow, always) => invoke('ph:permission-decide', id, allow, always)
   },
   pool: {
     status: () => invoke('ph:pool-status'),

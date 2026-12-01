@@ -11,6 +11,12 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'pigeonhole', privileges: { standard: true, secure: true, supportFetchAPI: false, corsEnabled: false } }
 ]);
 
+// WebRTC must never leak the real network identity: with a proxy exit, the
+// non-proxied UDP candidate paths broadcast the machine's actual addresses
+// (the classic WebRTC IP leak). Force WebRTC through the same proxy route the
+// pages use - calls keep working, the direct-UDP shortcut is gone.
+app.commandLine.appendSwitch('webrtc-ip-handling-policy', 'disable_non_proxied_udp');
+
 const { store } = require('./store');
 const { registerIpc } = require('./ipc');
 const { buildAppMenu, buildGuestMenu } = require('./menus');
@@ -19,9 +25,21 @@ const backups = require('./backups');
 const { registerProtocol, attachProtocolToSession } = require('./protocol');
 const { createUpdater } = require('./updater');
 const extensions = require('./extensions');
-const { registerProxyAuthHandler, applyAllProxies } = require('./proxy');
+const { registerProxyAuthHandler, applyAllProxies, wsIdOfWebContents } = require('./proxy');
 const pool = require('./proxypool');
+const sync = require('./sync');
+const lansync = require('./lansync');
+const netwatch = require('./netwatch');
+const applock = require('./applock');
+const traffic = require('./traffic');
+const permissions = require('./permissions');
 const IS_DEV = !!process.env.PH_DEV || !!process.argv.includes('--dev');
+// test hatch (E2E only): software rendering without the GPU process - two
+// concurrent app instances (the LAN sync suite) exhaust the sandbox's GPU
+// path otherwise. Never set in production.
+if (process.env.PH_NO_GPU) {
+  try { app.disableHardwareAcceleration(); } catch { }
+}
 let mainWindow = null;
 
 // self-updater: talks to GitHub Releases in the background, reports to the
@@ -41,7 +59,9 @@ extensions.setEmitter((type, payload) => {
 });
 
 // ---- single instance ----
-const gotLock = app.requestSingleInstanceLock();
+// E2E hatch: the beta.9 suite runs TWO full GUI instances side by side
+// (A and B). Not set in production; users keep the one-instance guard.
+const gotLock = process.env.PH_MULTI ? true : app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
@@ -61,7 +81,9 @@ function sessionForPartition(partition) {
   const ses = session.fromPartition(partition);
   attachProtocolToSession(ses);
   attachDownloadHandlers(ses);
-  extensions.applyToSession(ses);   // built-in extension wiring (spell check, tracker shield)
+  const wsId = partition.startsWith('persist:ws-') ? partition.slice('persist:'.length) : null;
+  extensions.applyToSession(ses, wsId);   // built-in extension wiring (spell check, tracker shield)
+  try { permissions.attach(ses); } catch { }
   return ses;
 }
 
@@ -69,29 +91,41 @@ app.on('web-contents-created', (_ev, wc) => {
   if (!isGuestOf(wc)) return;
 
   // partitions created implicitly by <webview> tags need the internal
-  // protocol + download handling + extension wiring attached as well
+  // protocol + download handling + extension wiring attached as well.
+  // NOTE: session.partition does not exist in Electron (it was always
+  // undefined - the old check silently matched nothing); identify the
+  // workspace by session-object identity instead.
   try {
-    const ses = wc.session;
-    if (ses.partition && ses.partition.startsWith('persist:ws-')) {
+    const wsId = wsIdOfWebContents(wc);
+    if (wsId) {
+      const ses = wc.session;
       attachProtocolToSession(ses);
       attachDownloadHandlers(ses);
-      extensions.applyToSession(ses);
+      extensions.applyToSession(ses, wsId);
+      try { permissions.attach(ses); } catch { }
+      try { traffic.hook(wsId); } catch { }
     }
   } catch { }
 
   // window.open / target=_blank  ->  a new tab in the same workspace
   wc.setWindowOpenHandler(({ url }) => {
     if (/^https?:/i.test(url || '') && mainWindow && !mainWindow.isDestroyed()) {
-      const partition = wc.session ? (wc.session.partition || '') : '';
-      const wsId = partition.startsWith('persist:ws-') ? partition.slice('persist:'.length) : null;
+      // session.partition does not exist in Electron - wsIdOfWebContents is
+      // the working way to find the owning workspace (a background workspace's
+      // _blank link used to open in whatever workspace was ACTIVE)
+      const wsId = wsIdOfWebContents(wc);
       mainWindow.webContents.send('ph-event', { type: 'open-tab', payload: { wsId, url } });
     }
     return { action: 'deny' };
   });
 
-  // keyboard shortcuts while focus is inside a page
+  // keyboard shortcuts while focus is inside a page. This also doubles as
+  // the idle-lock activity feed for guest pages: the chrome renderer sees no
+  // events while focus is inside a webview, so without this the app locked
+  // itself while you were actively typing inside a workspace page.
   wc.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
+    try { applock.noteActivity(); } catch { }
     const act = mapShortcut(input);
     if (act && mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('ph-event', { type: 'shortcut', payload: act });
@@ -179,6 +213,8 @@ function createWindow() {
 
   mainWindow.on('ready-to-show', () => mainWindow.show());
   mainWindow.on('closed', () => { mainWindow = null; });
+  // optional app-lock policy: locking when the window is minimized
+  mainWindow.on('minimize', () => { if (applock.isLocked().lockOnMinimize) applock.lock(); });
 
   // ---- dev screenshot harness: electron . --shot=out.png --wait=3000 [--scene=wizard] ----
   const shotArg = process.argv.find(a => a.startsWith('--shot='));
@@ -230,6 +266,90 @@ app.whenReady().then(async () => {
   // extension wiring and its own proxy route
   for (const w of store.state.workspaces) sessionForPartition('persist:' + w.id);
   await applyAllProxies(sessionForPartition);
+
+  // beta.8: LAN sync (sealed bundles over the local network / Tailscale),
+  // the app lock, and per-workspace traffic meters
+  const sendEvent = (type, payload) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ph-event', { type, payload });
+  };
+  sync.init(store, sendEvent, sessionForPartition);
+  lansync.init(store, sendEvent, sessionForPartition);
+  applock.init(store, sendEvent);
+  permissions.init(store, sendEvent);
+  applock.startIdleWatch();
+  if (!process.env.PH_NO_TRAFFIC) traffic.attach(sessionForPartition, store);
+
+  // beta.8 Tailscale fix: watch the interface list. A VPN/Tailscale adapter
+  // appearing (or vanishing) mid-session leaves every workspace session with
+  // sockets hung through routes that no longer exist - every workspace exit
+  // starts failing and the pool's fail-streaks cascade into swap thrash.
+  // On ANY change, WITHOUT reloading a single page:
+  //   - close every session's cached connections (new requests re-dial
+  //     through the current routing table - that is the whole stale-route fix)
+  //   - re-apply proxies under the no-op guard (only real config changes touch
+  //     their session)
+  //   - put the pool in a churn window (no swaps, streaks forgiven, re-verify
+  //     once settled)
+  netwatch.start();
+  netwatch.onChange(async (diff) => {
+    const added = (diff.added || []).map(x => x.split('|')[0]);
+    const removed = (diff.removed || []).map(x => x.split('|')[0]);
+    console.log('[netwatch] interfaces changed:', { added, removed });
+    try { await applyAllProxies(sessionForPartition); } catch (e) { console.error('[netwatch] proxy re-apply failed:', e.message); }
+    try {
+      for (const w of store.state.workspaces) {
+        const ses = sessionForPartition('persist:' + w.id);
+        try { await ses.closeAllConnections?.(); } catch { }
+      }
+    } catch { }
+    try { pool.onNetworkChurn(); } catch { }
+    sendEvent('net-changed', { added, removed });
+  });
+
+  // ---- sleep/wake recovery (beta.9, tuned in beta.5) ----
+  // After the machine sleeps, the socket pool every workspace session built
+  // up is dead weight: connections through the old routes hang or fail. The
+  // recovery is surgical and NEVER reloads a page:
+  //   1. re-apply workspace proxies with the no-op guard (only a config that
+  //      really changed touches its session)
+  //   2. close every session's cached connections - new requests re-dial
+  //      through the CURRENT routing table (this is what actually fixes the
+  //      stale-route problem; setProxy alone is not needed for it)
+  //   3. churn window: probe-based swaps paused, fail streaks forgiven
+  //   4. one sweep re-verifies assigned exits; dead ones rotate with
+  //      reload:false and tabs parked on error pages retry themselves
+  // 'unlock-screen' alone is NOT a wake: locking the screen (a coffee break)
+  // does not touch the network, and treating every unlock as one ran the full
+  // recovery (and a force re-apply) on every Win+L. Only a suspend that has
+  // not been recovered from upgrades an unlock to a wake, and a recovery
+  // already run inside the last 30s is a no-op (resume + unlock double-fire).
+  let sleptSinceRecover = false;
+  let lastRecoverAt = 0;
+  const wakeRecover = async (why) => {
+    const t = Date.now();
+    if (t - lastRecoverAt < 30 * 1000) return;
+    lastRecoverAt = t;
+    sleptSinceRecover = false;
+    console.log('[wake] network recovery after', why);
+    try { await applyAllProxies(sessionForPartition); } catch (e) { console.error('[wake] proxy re-apply failed:', e.message); }
+    try {
+      for (const w of store.state.workspaces) {
+        const ses = sessionForPartition('persist:' + w.id);
+        try { await ses.closeAllConnections?.(); } catch { }
+      }
+    } catch { }
+    try { pool.onNetworkChurn(); } catch { }
+    try { pool.sweepNow(); } catch { }
+    sendEvent('woke-up', { why });
+  };
+  try {
+    const { powerMonitor } = require('electron');
+    powerMonitor.on('suspend', () => { sleptSinceRecover = true; });
+    powerMonitor.on('resume', () => wakeRecover('resume'));
+    // a machine that slept while locked: resume fired while the screen was
+    // still locked - recover on unlock too, but ONLY after a real suspend
+    powerMonitor.on('unlock-screen', () => { if (sleptSinceRecover) wakeRecover('unlock-screen'); });
+  } catch (e) { console.error('[wake] powerMonitor unavailable:', e.message); }
 
   // free proxy pool: load the cached verified exits and warm/refresh as needed
   pool.init();

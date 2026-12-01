@@ -1,5 +1,262 @@
 # Changelog
 
+## 1.2.0-beta.6 - 2026-12-01 (beta channel)
+
+**The hardening release: same experience, smaller attack surface, less
+background hum.** A full audit pass over security and performance with a
+strict rule - nothing a user can see may regress. Every fix below either
+closes a concrete vulnerability, removes background waste, or repairs a
+feature that was silently broken.
+
+### Security
+
+- **WebRTC can no longer leak your real IP through a proxy exit.** The
+  classic WebRTC leak (non-proxied UDP candidates broadcasting the
+  machine's actual addresses while pages ride a proxy) is closed: WebRTC
+  traffic follows the same route the pages use. Calls keep working; the
+  direct-UDP shortcut is gone.
+- **Site capabilities now prompt - nothing is silently granted.** Camera,
+  microphone, location, notifications, clipboard reading, screen sharing
+  and friends each get a single prompt with *Allow / Always / Block*, the
+  decision remembered per site. Harmless capabilities (fullscreen, pointer
+  lock, DRM) pass silently; hardware access no web page needs (Bluetooth,
+  USB, serial, HID, MIDI, font enumeration, file-system, window
+  management, idle detection) is denied outright. A stock Chromium
+  auto-grants a long tail of these - Pigeonhole now fails closed by
+  default, which is the whole point of an isolation browser.
+- **LAN sync cannot be used as a CPU drainer.** Every sealed frame costs a
+  scrypt derivation, and an attacker on the network could buy unlimited
+  derivations by spamming discovery beacons or reconnecting to the TCP
+  port. Beacons are now rate-limited per source address, oversize
+  datagrams are dropped unread, and reconnect floods are refused for a
+  minute after ten connections in ten seconds. Real devices beacon every
+  few seconds and never notice.
+- **The app lock throttles brute force.** Each wrong PIN doubles the wait
+  before the next attempt is even evaluated (1 s up to 30 s). A correct
+  PIN always works immediately; a 4-digit brute force goes from minutes
+  to months.
+- **The updater helper can no longer be pre-planted.** The detached
+  PowerShell helper no longer lives at a predictable path in the shared
+  temp directory (a code-execution vector on multi-user machines); each
+  run uses a random exclusive file.
+
+### Fixed (silent breakage from the audit)
+
+- **`target=_blank` from a background workspace opened in the wrong
+  workspace.** Three code paths read a `session.partition` property that
+  does not exist in Electron - it has been `undefined` forever, silently.
+  Window-opens now land in the workspace that spawned them, right-click
+  "open in new tab" targets the right workspace, and per-workspace
+  blocked-ad counters finally count per workspace.
+- Ad Shield per-site override keys are validated as origins.
+
+### Performance
+
+- **The internal error page is no longer re-read from disk on every
+  failure** - it is cached like the new-tab page.
+- An idle Pigeonhole with pages open does essentially nothing: form
+  detection bursts after page events then goes quiet, sync status pushes
+  only reach an open panel, and the idle, wake and sweep timers are all
+  event-driven or slow-cadence. No polling storms, no periodic IPC, no
+  disk churn - viable on old office hardware.
+
+# Changelog
+
+## 1.2.0-beta.5 - 2026-12-01 (beta channel)
+
+**The "why do I have to keep hitting reload" release.** Free-pool exits die
+without warning - that is their nature. Making YOU notice is not: every
+failure path in this beta heals itself, and every recovery path runs under
+your feet instead of under your pages. The new beta10 E2E suite proves it by
+killing exits under live pages and watching the pages come back on their own.
+
+- **A dead exit now heals the page that failed, not just the route.** When a
+  page fails through a pool exit - a timeout, a reset, a refused or
+  unresolvable connection, not just the explicit proxy errors - Pigeonhole
+  first runs a quick liveness probe on the exit itself: dead means rotate and
+  retry the exact page you were loading, automatically, with no error-page
+  flash; alive means the site is having a bad day, and you get the honest
+  error page immediately. Blindly rotating healthy exits for dead sites is
+  gone.
+- **Tabs parked on the error page retry themselves after a background swap.**
+  The supervisor still swaps dead exits without touching rendered pages -
+  and now the tab that already failed goes back to its real target through
+  the new exit on its own, instead of sitting on the error page until you
+  reloaded it by hand.
+- **The reload button always works, and relaunches never open on stale
+  errors.** A tab parked on the error page reloads its REAL target (the
+  error URL always carries it), and a relaunch restores such tabs to their
+  target page instead of booting straight into yesterday's error screen.
+- **Locking the screen no longer touches anything.** Screen unlock is not a
+  wake: the full network recovery now runs only after the machine actually
+  slept (on resume, or on the unlock that follows a real suspend) - once,
+  never twice in a row - and it heals by closing the stale connections so
+  new requests re-dial through the current routes. VPN/Tailscale flaps get
+  the same treatment. Rendered pages never reload for any of it.
+- **Duplicated workspaces with several tabs are actually usable.** A one-line
+  id bug made every cloned tab share a single id - and therefore a single
+  webview: tabs two and up showed the first tab's page and every navigation
+  fought over it. Each cloned tab now gets its own webview, verified end to
+  end.
+- **Sync FROM rebuilds the visible chrome.** After a full sync replaced the
+  store, the replaced workspaces' hidden containers kept running under the
+  sidebar forever. The chrome now reconciles to exactly the synced set.
+- **Workspaces adopted by a sync get working new-tab and error pages.** The
+  fallback that attaches the internal `pigeonhole://` protocol to
+  webview-created sessions checked a `session.partition` property that does
+  not exist in Electron - it has silently matched nothing, ever. Every
+  workspace created by a full sync (which never passes through the
+  workspace-creation IPC) ended up in a partition with no protocol handler:
+  its new-tab page and its error pages could not load at all, which looked
+  exactly like "the browser is broken after syncing". Adoption now attaches
+  a full session, and the fallback identifies workspaces by session identity.
+- **A Sync click can no longer silently do nothing.** The first connection
+  between two freshly linked devices can lose the tie-break moments after the
+  handshake - a Sync button that wrote into that dying socket just... sent
+  nothing, forever, with a cheerful toast claiming it was on its way. Sync
+  frames are now written with delivery verification, the pull waits for the
+  bundle to actually arrive, the push waits for the receiver's confirmation,
+  and a dropped transfer re-requests itself once on a fresh line before
+  failing visibly. A cookie-flush that stays silent could no longer wedge the
+  whole apply.
+- **The idle lock no longer locks you out while you read.** Focus inside a
+  page produced no activity ticks, so reading or watching in a workspace
+  for your idle limit locked the app on you. Idle now follows the OS-wide
+  clock (input anywhere counts, including inside pages), and key presses in
+  pages feed it too.
+- **Lighter pages.** Form detection no longer runs a full DOM scan every
+  1.6 seconds forever: a burst of scans right after each page event, then a
+  slow background cadence - the same time-to-offer for real forms at a
+  fraction of the cost. LAN sync also stops serializing the device list
+  over IPC every three seconds when nobody is listening.
+- The Atomic Mail Inbox tile on the new-tab page opens the app
+  (atomicmail.io/app) instead of the site root. A pool refresh that throws
+  unexpectedly can no longer wedge the single-flight guard. Deleted
+  workspaces drop their traffic-meter bookkeeping. The beta.9 suite no
+  longer hardcodes a machine-specific path.
+
+## 1.2.0-beta.4 - 2026-11-30 (beta channel)
+
+**The sync system, rebuilt around how you actually use it.** The old
+model (any device that knew the passphrase could quietly merge into
+yours, IP boxes, file bundles) is gone. In its place: devices first,
+consent second, direction third.
+
+- **Devices on your network appear on their own.** A discovery list in
+  Settings → Sync shows every Pigeonhole on the same LAN (and on
+  Tailscale/VPN when added by address). Nothing syncs just because two
+  devices can see each other.
+- **Link with the shared secret.** A device's Sync buttons stay greyed
+  out until you type the secret on its card. The secret seals every
+  transfer; an unlinked device can never push anything to you.
+- **Sync FROM / Sync TO, with an overwrite warning.** Each direction is
+  an explicit click behind an "are you sure - this overwrites" confirm.
+  The sync is TOTAL and directional: workspaces, identities, vault
+  passwords, tabs, history, settings AND per-workspace cookies - so
+  pages open already signed in on the receiving device.
+- **The IP box that cleared itself is dead.** The sync panel no longer
+  re-renders its inputs; only the device rows refresh, so typing is
+  never clobbered mid-word.
+- **Wake from sleep no longer kills every proxy.** `powerMonitor`
+  resume/unlock forces a proxy revalidation and rotation sweep instead
+  of trusting stale connections.
+- **Restart keeps you signed in.** Tab URLs persist on every navigation
+  (not just app-level ones), and pending tab saves flush on close - no
+  more logging into everything again after a relaunch.
+- **No more loading-bar pulse.** Re-applying an unchanged proxy config
+  is now a no-op; pool sweeps show a quiet "checking exits…" chip in
+  the bottom-left instead of reloading your pages.
+- File-transfer sync (Export/Import bundle) is fully removed - the
+  network sync covers it.
+
+## 1.2.0-beta.3 - 2026-11-29 (beta channel)
+
+**The fix for "the sync buttons do nothing".** The passphrase dialog had a
+one-line bug: it closed itself *before* resolving its promise, and a
+promise only settles once - so every passphrase prompt in the app
+resolved to nothing and the callers silently gave up. That is why
+"Start network sync...", "Export full bundle...", "Import from a bundle
+file..." and the per-workspace move all appeared dead in beta.2 - and,
+almost certainly, why the old folder sync never set up for you back in
+beta.1 either. The engine was fine; the door was just jammed.
+
+- `promptForPassphrase` now settles first and lets the modal framework
+  close it (the same pattern `confirmModal` already used).
+- The beta.8 suite now CLICKS the real DOM path - start, passphrase,
+  Seal, enabled panel, Sync now, Stop syncing - so a dead button can
+  never ship silently again. 233 E2E checks green.
+- Everything else from beta.2 stands: LAN sync (Tailscale pairing by
+  address), the VPN/Tailscale proxy fix, and the beta-off downgrade to
+  v1.1.0.
+
+## 1.2.0-beta.2 - 2026-11-29 (beta channel)
+
+The folder-based sync from beta.1 is gone - replaced by sync over the
+network you are already on, plus the Tailscale fixes.
+
+- **LAN sync replaces folder sync.** Devices on the same network discover
+  each other (multicast beacons) and speak a sealed TCP protocol:
+  manifest → want → per-workspace bundles. The monotonic merge engine
+  (per-workspace last-writer-wins + tombstones) is unchanged and still
+  guarantees an older peer can never roll anything back. Wrong-passphrase
+  peers are refused at the handshake.
+- **Tailscale / virtual networks:** pairing by address (100.x.y.z:port
+  works; the sync UI shows each device's addresses, Tailscale ones
+  labelled). Multicast does not traverse tailnets, which is exactly why
+  manual pairing exists.
+- **VPN/Tailscale proxy fix.** Running a VPN used to break every
+  workspace exit: the app now watches the interface list, and on any
+  change re-applies all workspace proxies (resetting Chromium's stale
+  proxy resolution) and puts the free pool in a churn window - no swap
+  thrash, failure streaks forgiven, one re-verification sweep after the
+  dust settles.
+- **Leaving the beta works.** Turning Beta updates off now offers the
+  step DOWN to the current stable release (v1.1.0): a consent toast, then
+  the same download-and-apply-on-quit path as updates. Downgrades never
+  auto-download.
+- The one-off bundle file export/import (full or single workspace)
+  remains for moves without a shared network; the beta.1 folder-sync
+  passphrase migrates over automatically.
+- 227 E2E checks green, including a new beta.8 suite: two app instances
+  pair and exchange workspaces/tabs/deletions over the wire, a raw-socket
+  peer proves the never-backwards rule at protocol level, and the
+  downgrade path is checked against a mock release feed.
+
+## 1.2.0-beta.1 - 2026-11-27 (beta channel)
+
+The beta.7 build, from the user-picked feature list - plus the sync engine
+that was the custom request.
+
+- **Cross-device sync, never backwards.** A sealed bundle (workspaces,
+  identities, vault passwords, tabs, history, mail backups, settings) is
+  written to a folder of your choosing and merged from it on every device.
+  Per-workspace last-writer-wins + deletion tombstones mean older snapshots
+  can never roll back newer data - importing a stale bundle is a no-op by
+  construction. One-off export/import (full or single-workspace) rides the
+  same machinery. Settings → Sync.
+- **Ctrl+K tab switcher** across every workspace, jump straight to the hit.
+- **Ctrl+Tab workspace cycler** (MRU order, commit-after-pause) and
+  **Ctrl+1..9** tile jumps. In-workspace tab cycling moved to
+  Ctrl+PageUp/PageDown.
+- **Undo close tab** (Ctrl+Shift+T) with a per-workspace recently-closed
+  list in the tab menu.
+- **Pinned tabs**: compact, persisted, exempt from "close others".
+- **Duplicate workspace**: tabs, route and group carry over; a fresh
+  identity is pre-armed in the wizard on the same provider.
+- **Workspace groups** in the sidebar: named, collapsible sections; file
+  tiles by drag or right-click.
+- **App lock**: Ctrl+Shift+L PIN lock (scrypt-hashed), idle auto-lock and
+  lock-on-minimize options, unlock in place.
+- **Reader view** (Ctrl+Alt+R) and **picture-in-picture** (Ctrl+Alt+P) via
+  the page right-click menu.
+- **Traffic meter**: approximate per-workspace byte counters in the status
+  bar and network menu.
+- Fixed a latent tab-persistence bug: a change in workspace B could cancel
+  workspace A's still-pending tab save (shared debounce timer) - saves are
+  now per-workspace.
+- 207 E2E checks green (new beta.7 suite: 35 checks covering every feature
+  above, including a live peer-bundle merge proving older data never wins).
+
 ## 1.1.0 - 2026-11-27 (stable)
 
 The whole 1.1.0 line, promoted from six beta rounds to the main update

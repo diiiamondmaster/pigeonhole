@@ -66,9 +66,250 @@ export function confirmModal({ title, body, actionLabel = 'Confirm', danger = fa
 // Settings
 // =====================================================================
 const TABS_LIST = [
-  ['general', 'General'], ['appearance', 'Appearance'], ['network', 'Network'], ['identity', 'Identities'], ['onboarding', 'Onboarding'],
+  ['general', 'General'], ['appearance', 'Appearance'], ['network', 'Network'], ['sync', 'Sync'], ['identity', 'Identities'], ['onboarding', 'Onboarding'],
   ['extensions', 'Extensions'], ['privacy', 'Data & privacy'], ['about', 'About']
 ];
+
+// ---- beta.7: sync + app lock helpers ----
+// passphrase prompt: two fields (entry + confirm) when creating, one when
+// asking for an existing one
+function promptForPassphrase(title, { confirm = false } = {}) {
+  return new Promise((resolve) => {
+    const a = el('input', { class: 'input mono', type: 'password', placeholder: 'passphrase', style: { width: '100%' } });
+    const b = el('input', { class: 'input mono', type: 'password', placeholder: 'repeat passphrase', style: { width: '100%' } });
+    const err = el('div', { style: { color: 'var(--danger)', fontSize: '11.5px', minHeight: '14px' }, text: '' });
+    const modal = openModal({
+      title, size: 'sm',
+      body: el('div', {},
+        a, confirm ? el('div', { style: { height: '8px' } }) : null, confirm ? b : null, err,
+        el('p', { style: { fontSize: '11.5px', color: 'var(--text-faint)', marginTop: '10px' }, text: 'This seals the sync bundle (scrypt + AES-256-GCM). Lose it and the bundle cannot be opened - there is no recovery.' })),
+      footer: [
+        { label: 'Cancel', onClick: () => { modal.close(); resolve(null); } },
+        {
+          label: confirm ? 'Seal' : 'Open', primary: true, onClick: () => {
+            if (!a.value || a.value.length < 4) { err.textContent = 'At least 4 characters.'; return false; }
+            if (confirm && a.value !== b.value) { err.textContent = 'The two passphrases do not match.'; return false; }
+            // settle FIRST, then let openModal's footer wrapper close the
+            // dialog: closing fires onClose -> resolve(null), and a promise
+            // only settles once - resolve(a.value) after close() was a
+            // silent no-op, which is exactly why every passphrase button
+            // in beta.2 (and the old folder sync) did nothing
+            resolve(a.value);
+            return true;
+          }
+        }
+      ],
+      onClose: () => resolve(null)
+    });
+    setTimeout(() => a.focus(), 40);
+  });
+}
+
+// LAN sync section (beta.9): discovery, linking and directional sync.
+//
+// STABILITY RULE: the skeleton (inputs, buttons, the device list
+// container) is built ONCE. Only the rows inside the device list and the
+// status line text are refreshed by the poll - a rebuild of the whole
+// panel every few seconds is what cleared the address box mid-typing in
+// beta.8 (and made the Add button read an input that had just been
+// replaced with an empty one).
+function buildSyncSection() {
+  const box = el('div', { class: 'sync-status' }, el('div', { class: 'hint', text: 'Reading sync status\u2026' }));
+  let poll = null;
+  const stopPoll = () => { if (poll) clearInterval(poll); poll = null; };
+  let lastEnabled = null;
+
+  const render = async () => {
+    let st;
+    try { st = await PH().lan.status(); } catch (e) {
+      box.replaceChildren(el('div', { class: 'hint', text: 'Sync status unavailable: ' + String(e.message || e).slice(0, 60) }));
+      return;
+    }
+    if (!st.enabled) {
+      if (lastEnabled === false) return;   // already rendered: never clobber typing
+      lastEnabled = false;
+      const nameIn = el('input', { class: 'input', value: st.deviceName || '', placeholder: 'e.g. Pigeonhole on the study laptop', maxlength: '40' });
+      box.replaceChildren(
+        el('div', { class: 'field' },
+          field('Device name', nameIn, 'How this device shows up on the others.'),
+          el('div', { style: { height: '10px' } }),
+          el('button', {
+            class: 'btn btn-primary', html: icon('copy', 14) + ' Turn on device discovery\u2026',
+            onclick: async () => {
+              const pass = await promptForPassphrase('Shared secret for your devices', { confirm: true });
+              if (!pass) return;
+              try {
+                await PH().lan.setup(pass, nameIn.value.trim());
+                toast({ title: 'Discovery is on', sub: 'Other devices on this network show up below. Type the secret on their card to link them - nothing syncs until you click a Sync button.', type: 'success', ic: 'check', timeout: 9000 });
+                lastEnabled = null; render();
+              } catch (e) { toast({ title: 'Could not start', sub: String(e.message || e).slice(0, 90), type: 'error', ic: 'warn' }); }
+            }
+          }),
+          'One shared secret for every device you want in the circle. Devices on this network appear automatically; on Tailscale/VPN add them by address. Nothing is ever transferred until you click Sync.'));
+      return;
+    }
+    if (lastEnabled !== true) {
+      // ---- enabled skeleton, built once ----
+      lastEnabled = true;
+      const nameIn = el('input', { class: 'input', value: st.deviceName, maxlength: '40' });
+      const portIn = el('input', { class: 'input mono', value: String(st.port), style: { width: '90px' } });
+      const statusLine = el('div', { class: 'hint', style: { minHeight: '15px' }, text: '' });
+      const listWrap = el('div', {});
+      const addIn = el('input', { class: 'input mono grow', placeholder: '100.84.12.9:47888 (a Tailscale/VPN address)', value: '' });
+      box.replaceChildren(
+        el('div', { class: 'field' },
+          field('This device',
+            el('div', { class: 'row', style: { flexWrap: 'wrap', gap: '8px' } },
+              nameIn,
+              el('button', { class: 'btn', text: 'Rename', onclick: async () => { await PH().lan.setName(nameIn.value.trim() || st.deviceName); toast({ title: 'Device renamed', type: 'success', ic: 'check', timeout: 2000 }); } }),
+              portIn,
+              el('button', { class: 'btn', text: 'Set port', onclick: async () => { try { await PH().lan.setPort(Number(portIn.value) || st.port); toast({ title: 'Port set', type: 'success', ic: 'check', timeout: 2000 }); } catch (e) { toast({ title: 'Bad port', sub: String(e.message || e).slice(0, 60), type: 'error', ic: 'warn' }); } } })),
+            ''),
+          statusLine,
+          el('div', { style: { height: '8px' } }),
+          field('Devices on your network',
+            listWrap,
+            'Same-network devices appear here on their own (it can take a few seconds). A card is greyed out until you link it with the shared secret - the secret is what seals every transfer.'),
+          field('Add a device manually (Tailscale / VPN)',
+            el('div', { class: 'row', style: { flexWrap: 'wrap', gap: '8px' } },
+              addIn,
+              el('button', { class: 'btn btn-primary', text: 'Add device', onclick: async () => {
+                try { await PH().lan.addPeer(addIn.value.trim()); toast({ title: 'Device added', sub: 'It will show up in the list above in a moment - link it with the secret next.', type: 'success', ic: 'check', timeout: 5000 }); }
+                catch (e) { toast({ title: 'Could not add device', sub: String(e.message || e).slice(0, 90), type: 'error', ic: 'warn' }); }
+              } })),
+            'For networks without broadcast (Tailscale, ZeroTier, strict Wi-Fi isolation). Use the address shown on the OTHER device.'),
+          el('div', { style: { height: '6px' } }),
+          el('button', { class: 'btn btn-danger', text: 'Turn discovery off', onclick: async () => { await PH().lan.disable(); lastEnabled = null; render(); } })));
+      box._refresh = { statusLine, listWrap, nameIn, portIn };
+    }
+    // ---- live update of the enabled panel (no DOM replacement) ----
+    const { statusLine, listWrap } = box._refresh;
+    statusLine.textContent =
+      (st.listening ? 'Listening on port ' + st.port : 'Not listening') +
+      (st.churn ? ' \u00b7 network just changed - settling' : '') +
+      (st.lastError ? ' \u00b7 ' + st.lastError : '');
+    const devices = st.devices || [];
+    if (!devices.length) {
+      listWrap.replaceChildren(el('div', { class: 'hint', text: 'No other devices yet. They appear here within seconds of being opened on this network.' }));
+    } else {
+      listWrap.replaceChildren(...devices.map(d => deviceCard(d)));
+    }
+  };
+
+  function deviceCard(d) {
+    const connected = d.state === 'connected';
+    const canSync = d.linked && connected;
+    // secret input for unlinked cards - STABLE: only its visibility flips
+    const secretIn = el('input', { class: 'input mono', type: 'password', placeholder: 'shared secret', style: { width: '150px' } });
+    const linkBtn = el('button', {
+      class: 'btn', text: 'Link',
+      onclick: async () => {
+        try {
+          await PH().lan.link(d.id, secretIn.value);
+          toast({ title: `Linked with ${d.name.slice(0, 24)}`, sub: 'The Sync buttons are now live - nothing moves until you click one.', type: 'success', ic: 'check', timeout: 6000 });
+        } catch (e) { toast({ title: 'Link failed', sub: String(e.message || e).slice(0, 90), type: 'error', ic: 'warn' }); }
+      }
+    });
+    const fromBtn = el('button', {
+      class: 'btn btn-primary', text: '\u2190 Sync FROM this device', title: `Pull ${d.name}'s everything onto THIS device (replaces what is here)`,
+      onclick: async () => {
+        const ok = await confirmModal({
+          title: 'Sync from that device?',
+          body: `Everything on ${d.name.slice(0, 30)} - workspaces, identities, passwords, tabs, settings AND website logins - will REPLACE what is on THIS device. Your current workspaces and logins here are overwritten. This cannot be undone.`,
+          actionLabel: 'Overwrite this device', danger: true
+        });
+        if (!ok) return;
+        try {
+          await PH().lan.syncFrom(d.id);
+          toast({ title: 'Pulling from ' + d.name.slice(0, 24), sub: 'The full bundle is on its way - you will get another note when it lands.', type: 'info', ic: 'globe', timeout: 6000 });
+        } catch (e) { toast({ title: 'Sync failed', sub: String(e.message || e).slice(0, 90), type: 'error', ic: 'warn' }); }
+      }
+    });
+    const toBtn = el('button', {
+      class: 'btn', text: 'Sync TO this device \u2192', title: `Push THIS device's everything onto ${d.name} (replaces what is there)`,
+      onclick: async () => {
+        const ok = await confirmModal({
+          title: 'Sync to that device?',
+          body: `Everything on THIS device - workspaces, identities, passwords, tabs, settings AND website logins - will REPLACE what is on ${d.name.slice(0, 30)}. That device's current workspaces and logins are overwritten. This cannot be undone.`,
+          actionLabel: 'Overwrite that device', danger: true
+        });
+        if (!ok) return;
+        try {
+          await PH().lan.syncTo(d.id);
+          toast({ title: 'Pushing to ' + d.name.slice(0, 24), sub: 'The full bundle is on its way - that device will pick it up in a few seconds.', type: 'success', ic: 'globe', timeout: 6000 });
+        } catch (e) { toast({ title: 'Sync failed', sub: String(e.message || e).slice(0, 90), type: 'error', ic: 'warn' }); }
+      }
+    });
+    if (!canSync) { fromBtn.disabled = true; toBtn.disabled = true; }
+    const unlinkBtn = el('button', {
+      class: 'btn btn-sm', text: 'Unlink', title: 'Forget this link (no data is touched)',
+      onclick: async () => { await PH().lan.unlink(d.id); toast({ title: 'Device unlinked', type: 'info', timeout: 2500 }); }
+    });
+    const card = el('div', {
+      class: 'row', style: { flexWrap: 'wrap', gap: '8px', alignItems: 'center', padding: '9px 10px', border: '1px solid var(--border)', borderRadius: '10px', marginBottom: '7px', opacity: d.linked || connected ? '1' : '0.7' }
+    },
+      el('span', { class: 'dot ' + (connected ? 'on' : '') }),
+      el('span', { style: { fontWeight: 600, minWidth: '110px' }, text: (d.name || 'Unknown device').slice(0, 26) }),
+      el('span', { class: 'mono', style: { fontSize: '11px', color: 'var(--text-faint)' }, text: d.addr || 'address unknown' }),
+      el('span', { class: 'pill ' + (d.linked ? 'accent' : 'muted'), text: d.linked ? 'linked' : 'not linked' }),
+      el('span', { style: { flex: 1, fontSize: '11px', color: connected ? 'var(--success)' : 'var(--text-faint)' }, text: connected ? 'connected' : (d.state === 'seen' ? 'seen just now' : 'offline') }),
+      d.linked
+        ? el('div', { class: 'row', style: { gap: '6px' } }, fromBtn, toBtn, unlinkBtn)
+        : el('div', { class: 'row', style: { gap: '6px' } }, secretIn, linkBtn));
+    return card;
+  }
+
+  render();
+  poll = setInterval(() => { if (!box.isConnected) { stopPoll(); return; } render(); }, 2000);
+  return box;
+}
+
+// app lock card: set/change/remove PIN + policies (async status fill)
+function buildLockSection() {
+  const box = el('div', { class: 'lock-status' }, el('div', { class: 'hint', text: 'Reading lock status\u2026' }));
+  (async () => {
+    try {
+      const st = await PH().lock.status();
+      const pinRow = st.hasPin
+        ? el('div', { class: 'row', style: { flexWrap: 'wrap', gap: '8px' } },
+          el('button', { class: 'btn', text: 'Change PIN\u2026', onclick: () => askPin('Change the app PIN', async (pin) => { try { await PH().lock.setPin(pin); toast({ title: 'PIN updated', type: 'success', ic: 'check' }); settingsModal('privacy'); } catch (e) { toast({ title: 'PIN not changed', sub: String(e.message || e).slice(0, 80), type: 'error', ic: 'warn' }); } }) }),
+          el('button', { class: 'btn btn-danger', text: 'Remove PIN', onclick: async () => { await PH().lock.clearPin(); settingsModal('privacy'); } }),
+          el('button', { class: 'btn', html: icon('lock', 13) + ' Lock now', onclick: async () => { await PH().lock.lock(); } }))
+        : el('div', { class: 'row' },
+          el('button', { class: 'btn btn-primary', text: 'Set a PIN\u2026', onclick: () => askPin('Set the app PIN (4-12 digits)', async (pin) => { try { await PH().lock.setPin(pin); toast({ title: 'App lock is on', sub: 'Ctrl+Shift+L locks instantly; the PIN unlocks in place.', type: 'success', ic: 'check' }); settingsModal('privacy'); } catch (e) { toast({ title: 'PIN not set', sub: String(e.message || e).slice(0, 80), type: 'error', ic: 'warn' }); } }) }));
+      const idleSeg = el('div', { class: 'seg' }, [[0, 'Off'], [5, '5 min'], [15, '15 min'], [30, '30 min'], [60, '1 h']].map(([m, l]) =>
+        el('button', { class: (st.idleMinutes || 0) === m ? 'on accent' : '', text: l, onclick: async () => { await PH().lock.setPolicy({ idleMinutes: m }); settingsModal('privacy'); } })));
+      const minToggle = toggleRow('Lock when minimized',
+        'The boss key\u2019s passive cousin: hiding the window locks it.', !!st.lockOnMinimize,
+        async (v) => { await PH().lock.setPolicy({ lockOnMinimize: v }); });
+      box.replaceChildren(
+        el('p', { style: { fontSize: '12px', color: 'var(--text-dim)', lineHeight: '1.6' }, text: 'Ctrl+Shift+L (or the Workspaces menu) covers everything - names, tab titles, page content - until the PIN is entered. Sessions stay put: unlock picks up exactly where you left off. The PIN is stored as a scrypt hash, never in plain text.' }),
+        pinRow,
+        el('div', { style: { height: '10px' } }),
+        field('Auto-lock after idle', idleSeg, 'Nothing typed or clicked for that long = locked.'),
+        minToggle);
+    } catch (e) {
+      box.replaceChildren(el('div', { class: 'hint', text: 'Lock status unavailable' }));
+    }
+  })();
+  return box;
+}
+function askPin(title, onOk) {
+  const input = el('input', { class: 'input mono', type: 'password', inputmode: 'numeric', placeholder: '4-12 digits', style: { width: '100%' } });
+  const err = el('div', { style: { color: 'var(--danger)', fontSize: '11.5px', minHeight: '14px' } });
+  const modal = openModal({
+    title, size: 'sm',
+    body: el('div', {}, input, err),
+    footer: [
+      { label: 'Cancel', onClick: () => modal.close() },
+      { label: 'Save', primary: true, onClick: () => {
+        if (!/^\d{4,12}$/.test(input.value)) { err.textContent = '4 to 12 digits.'; return false; }
+        modal.close(); onOk(input.value);
+      } }
+    ]
+  });
+  setTimeout(() => input.focus(), 40);
+}
 
 export async function settingsModal(activeTab = 'general') {
   // settings replaces itself on tab switches - never stack overlays
@@ -207,6 +448,12 @@ export async function settingsModal(activeTab = 'general') {
         el('p', { style: { fontSize: '12px', color: 'var(--text-dim)', lineHeight: '1.6', marginBottom: '12px' }, text: 'Extensions are small features that run inside Pigeonhole and apply to every workspace. Each one is switched on or off individually, takes effect immediately, and there are no installs or external stores - everything ships with the app. The puzzle button in the top bar opens the same list as a quick panel.' })),
       ...exts.map(x => extCard(x, st))),
 
+    sync: () => el('div', {},
+      section('Your Pigeonhole, on every device',
+        el('p', { style: { fontSize: '12px', color: 'var(--text-dim)', lineHeight: '1.65' }, text: 'Devices running Pigeonhole on the same network find each other and show up below - nothing is transferred automatically. Type the shared secret on a device\u2019s card to link it; then Sync TO or Sync FROM moves EVERYTHING in the direction you choose: workspaces, identities, vault passwords, accounts, tabs, history, mail backups, settings, deletion tombstones and the website logins themselves (cookies) - pages come back already signed in. The transfer is sealed end to end (scrypt + AES-256-GCM); a device without the secret cannot even handshake.' }),
+        el('p', { style: { fontSize: '11.5px', color: 'var(--text-faint)', lineHeight: '1.6' }, text: 'Sync is directional and total: the receiving device is REPLACED with the sender\u2019s state after an \u201care you sure\u201d confirmation. For Tailscale or any VPN with direct addressing, add the other device by address once. First run may ask the firewall to let Pigeonhole listen.' }),
+        buildSyncSection())),
+
     privacy: () => el('div', {},
       section('What Pigeonhole stores',
         el('p', { style: { fontSize: '12px', color: 'var(--text-dim)', lineHeight: '1.65' }, text: 'Everything lives on this computer, in the app data folder: one state file (workspaces, settings, vault) plus one isolated browser profile per workspace. The app itself makes no network requests except loading the pages you visit - and one background check of the GitHub Releases feed (api.github.com) that powers the built-in updater. There is no telemetry, no analytics, no account.' }),
@@ -217,6 +464,8 @@ export async function settingsModal(activeTab = 'general') {
         field('', el('div', { class: 'row' },
           el('button', { class: 'btn', html: icon('docs', 14) + ' Open data folder', onclick: () => PH().app.open('userData') }),
           el('button', { class: 'btn', html: icon('download', 14) + ' Export all vaults', title: 'Plain text - handle with care', onclick: async () => { const r = await PH().vault.exportVault(null); if (r?.ok) toast({ title: 'Vault exported', sub: 'Plain text file - store it safely and delete it when done', type: 'success', ic: 'check' }); } })), 'Exports include passwords in plain text.')),
+      section('App lock (PIN)',
+        buildLockSection()),
     ),
 
     about: () => el('div', { style: { textAlign: 'center', padding: '18px 6px' } },

@@ -135,6 +135,7 @@ for (const it of items.slice(0, 6)) {
 
 function inboxFor(email) {
   const dom = (email.split('@')[1] || '').toLowerCase();
+  if (/atomicmail/.test(dom)) return 'https://atomicmail.io/app';
   if (/proton/i.test(dom)) return 'https://mail.proton.me';
   if (/tuta|tutanota/.test(dom)) return 'https://app.tuta.com';
   if (/mailfence/.test(dom)) return 'https://mailfence.com';

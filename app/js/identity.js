@@ -16,13 +16,28 @@ let pendingCreds = null;         // {wsId, origin, email, password}
 let currentOffer = null;
 let loginPopEl = null;            // the floating "Sign in as ...?" pill
 
+// form detection cadence: a burst of scans right after each page event (SPAs
+// render their forms a moment after the page settles), then a slow background
+// cadence for anything that appears much later. The old shape - a full DOM
+// scan every 1.6s forever - burned measurable CPU inside every page you kept
+// open, forever; this keeps the same time-to-offer for real forms at a tenth
+// of the cost.
+const SCAN_BURST = [700, 2200, 4500, 8000, 13000];
+const SCAN_SLOW_MS = 10000;
+let burstTimers = [];
+function kickScanBurst() {
+  for (const t of burstTimers) clearTimeout(t);
+  burstTimers = SCAN_BURST.map(ms => setTimeout(() => { pollPage().catch(() => { }); }, ms));
+}
+
 export function initIdentity() {
-  pollTimer = setInterval(pollPage, 1600);
+  pollTimer = setInterval(() => pollPage().catch(() => { }), SCAN_SLOW_MS);
   ntpTimer = setInterval(pollNtp, 420);
 
   bus.on('page-nav', ({ wsId, url, prev }) => {
     // a fresh page means fresh offers: "Ignore" only sticks within a page
     dismissed.clear();
+    kickScanBurst();
     // a navigation away from a page where credentials were typed -> offer save
     if (pendingCreds && pendingCreds.wsId === wsId && prev && pendingCreds.origin && pendingCreds.origin === originOf(prev)) {
       showSaveOffer(pendingCreds);
@@ -31,7 +46,8 @@ export function initIdentity() {
       hideOffer();
     }
   });
-  bus.on('ws-activated', () => { dismissed.clear(); hideOffer(); });
+  bus.on('page-dom-ready', () => kickScanBurst());
+  bus.on('ws-activated', () => { dismissed.clear(); hideOffer(); kickScanBurst(); });
   bus.on('tab-activated', () => { dismissed.clear(); hideOffer(); });
 
   qs('#fillBtn').innerHTML = icon('wand', 15) + '<span>Fill identity</span>';

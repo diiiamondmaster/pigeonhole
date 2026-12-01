@@ -22,7 +22,11 @@ and the app tells you so in the vault panel and in Settings.
   `api.github.com` once per launch to look for a newer release (and, when
   one exists, downloads it from GitHub's CDN). Nothing is sent along with
   the check: no identifier, no usage data, nothing about your workspaces.
-- **No account, no cloud sync.** Nothing leaves the machine.
+- **No account, no cloud sync.** Nothing leaves the machine unless you
+  use device sync: transfers go straight to another device on your own
+  network (or tailnet), sealed with your shared secret, and only after
+  you click a Sync button. There is no server in between - the two
+  devices talk to each other directly.
 - **No bundled ad-block or script injection.** Pages render with stock
   Chromium behaviour; the only code Pigeonhole runs in a page is the form
   fill you trigger (or approve) during onboarding.

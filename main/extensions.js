@@ -240,9 +240,11 @@ function adsCounts() { return { total: ads.total, perWs: { ...ads.perWs } }; }
 // ONE webRequest listener per workspace session covering Tracker Shield and
 // Ad Shield (Electron allows a single onBeforeRequest listener per session,
 // so the checks are combined).
-function applyToSession(ses) {
-  const part = ses.partition || '';
-  const wsId = part.startsWith('persist:ws-') ? part.slice('persist:'.length) : null;
+function applyToSession(ses, wsIdHint) {
+  // wsIdHint comes from the callers that KNOW the partition (Electron has no
+  // session.partition property - reading it was always undefined, which made
+  // every per-workspace blocked-ad counter land under 'unknown' forever).
+  const wsId = wsIdHint || null;
 
   try { ses.setSpellCheckerEnabled(extEnabled('spellcheck')); } catch { }
   try { if (extEnabled('spellcheck')) ses.setSpellCheckerLanguages(['en-US']); } catch { }
@@ -272,7 +274,7 @@ function applyToSession(ses) {
 // re-apply the stateful parts (spell check) to every open workspace session
 function refreshAllSessions() {
   for (const w of store.state.workspaces) {
-    try { applyToSession(session.fromPartition('persist:' + w.id)); } catch { }
+    try { applyToSession(session.fromPartition('persist:' + w.id), w.id); } catch { }
   }
 }
 

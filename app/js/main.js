@@ -15,6 +15,10 @@ import { closeWizard } from './wizard.js';
 import { handleUpdateEvent, checkUpdates } from './updates.js';
 import { initExtPanel, toggleExtPanel, updateAdsBadge, openShieldMenu } from './extpanel.js';
 import { showMenu } from './ctxmenu.js';
+import { openSwitcher } from './switcher.js';
+import { cycleWorkspace } from './cycler.js';
+import { readerToggle, pipToggle } from './pagefx.js';
+import { initLock, setLocked } from './lock.js';
 
 let APP_INFO = { version: '1.0.0' };
 let ADS_BLOCKED = 0;
@@ -40,11 +44,21 @@ async function boot() {
     else if (S.workspaces()[0]) Tabs.switchWorkspace(S.workspaces()[0].id, { fromBoot: true });
   }
 
+  // closing the app must not lose the current tab state: the debounced
+  // saves (500ms) die with the window, and the main store would persist the
+  // stale list. Flush on the way out AND every 5s as a belt-and-braces
+  // safety net (beforeunload's async invoke is not guaranteed to land).
+  window.addEventListener('beforeunload', () => { try { Tabs.flushAllTabs(); } catch { } });
+  window.addEventListener('pagehide', () => { try { Tabs.flushAllTabs(); } catch { } });
+
+
   initSidebar();
   initToolbar();
   initIdentity();
   initVault();
   initExtPanel();
+  initLock();
+  initTrafficChip();
   applyUiPrefs();
   renderSidebar();
   renderTopbar();
@@ -153,6 +167,26 @@ export function openNetMenu(anchor, w) {
   ]);
 }
 
+// per-workspace traffic meter (approximate: header-derived byte counts)
+let TRAFFIC = {};
+function initTrafficChip() {
+  setInterval(async () => {
+    try { TRAFFIC = await PH().traffic.get(); renderTrafficChip(); } catch { }
+  }, 10 * 1000);
+}
+function renderTrafficChip() {
+  const item = qs('#trafficItem');
+  if (!item) return;
+  const c = TRAFFIC[S.getActiveWsId()];
+  if (!c || (!c.down && !c.up)) { item.replaceChildren(); return; }
+  const mb = (b) => b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB';
+  item.replaceChildren(
+    el('span', { class: 'dot' }),
+    el('span', { text: `\u2193 ${mb(c.down)}  \u2191 ${mb(c.up)}` }));
+  item.title = `Approximate traffic for Workspace ${S.activeWs()?.num || ''} this session (from response/request headers; streams without lengths are undercounted).`;
+}
+
+let POOL_CHECKING = false;
 function renderStatusbar() {
   const w = S.activeWs();
   const proxied = !!(w && w.proxy && w.proxy.enabled);
@@ -170,6 +204,13 @@ function renderStatusbar() {
     el('span', { html: routeText }));
   qs('#statusLeft').replaceChildren(...[
     netItem,
+    POOL_CHECKING ? el('span', {
+      class: 'status-item', title: 'Pigeonhole is checking the free-pool exits (background, nothing reloads)',
+      style: { color: 'var(--text-faint)' }
+    },
+      el('span', { html: icon('globe', 12) }),
+      el('span', { text: 'checking exits\u2026' })) : null,
+    el('span', { class: 'status-item traffic', id: 'trafficItem' }),
     ADS_BLOCKED > 0 ? el('span', {
       class: 'status-item ads', title: 'Blocked by Ad Shield this session (click for the menu)'
     },
@@ -187,6 +228,21 @@ function handleEvent({ type, payload }) {
   if (type === 'open-tab') {
     const wsId = payload.wsId && S.ws(payload.wsId) ? payload.wsId : S.getActiveWsId();
     Tabs.openInWorkspace(wsId, payload.url, { focus: true });
+  } else if (type === 'permission-request') {
+    // a page wants a capability (camera, location, notifications, ...):
+    // one prompt, three answers - "Always" is remembered for the site
+    const pretty = { media: 'camera / microphone', audio: 'microphone', video: 'camera', geolocation: 'your location', notifications: 'notifications', 'clipboard-read': 'clipboard reading', 'display-capture': 'screen sharing' };
+    const kinds = (payload.kinds || []).map(k => pretty[k] || k).join(', ');
+    toast({
+      title: `${payload.origin} wants ${kinds}`,
+      sub: payload.wsId && S.ws(payload.wsId) ? `Workspace ${S.ws(payload.wsId).num} - nothing is granted until you allow it` : 'Nothing is granted until you allow it',
+      ic: 'shield', type: 'info', timeout: 45000,
+      actions: [
+        { label: 'Block', onClick: () => { try { PH().permissions.decide(payload.id, false, true); } catch { } } },
+        { label: 'Always', primary: true, onClick: () => { try { PH().permissions.decide(payload.id, true, true); } catch { } } },
+        { label: 'Allow', onClick: () => { try { PH().permissions.decide(payload.id, true, false); } catch { } } }
+      ]
+    });
   } else if (type === 'shortcut') {
     runAction(payload.action, payload);
   } else if (type === 'download') {
@@ -202,6 +258,9 @@ function handleEvent({ type, payload }) {
   } else if (type === 'pool-rotation') {
     // the supervisor swapped this workspace's exit on its own
     S.refresh().then(() => { renderTopbar(); renderStatusbar(); });
+    // tabs parked on the error page by the dead exit get their real target
+    // reloaded through the new one - rendered pages never reloaded at all
+    if (payload.wsId) Tabs.retryFailedTabs(payload.wsId);
     if (payload.wsId && payload.wsId === S.getActiveWsId()) {
       const old = payload.old || {};
       const neu = payload.proxy || {};
@@ -238,7 +297,15 @@ function handleEvent({ type, payload }) {
       type: payload.imported ? 'success' : 'info', ic: 'check', timeout: 6500
     });
   } else if (type === 'state-changed') {
-    S.refresh().then(() => { applyUiPrefs(); renderSidebar(); renderTopbar(); });
+    S.refresh().then(() => {
+      applyUiPrefs(); renderSidebar(); renderTopbar();
+      // a full sync replaced the whole store - rebuild the live containers so
+      // the DOM matches the new truth (replaced workspaces kept running otherwise)
+      if (payload && payload.reason === 'lan-full-sync') {
+        Tabs.reconcileWorkspaces();
+        renderSidebar(); renderTopbar(); renderStatusbar();
+      }
+    });
   } else if (type === 'pool-migrated') {
     // one-time upgrade notice: existing workspaces just got pool exits
     S.refresh().then(() => { renderSidebar(); renderTopbar(); renderStatusbar(); });
@@ -253,6 +320,30 @@ function handleEvent({ type, payload }) {
     renderStatusbar();
   } else if (type === 'scene') {
     runScene(payload);
+  } else if (type === 'lock-state') {
+    setLocked(!!payload.locked);
+  } else if (type === 'pool-sweep') {
+    // quiet bottom-left indicator while exit checks run - no toasts, no
+    // page touches; the statusbar re-renders itself with the new state
+    POOL_CHECKING = payload.phase === 'checking';
+    renderStatusbar();
+  } else if (type === 'sync-merged') {
+    S.refresh().then(() => { renderSidebar(); renderTopbar(); renderStatusbar(); });
+    if (payload.error) {
+      toast({ title: 'Sync failed', sub: String(payload.error).slice(0, 120), type: 'error', ic: 'warn', timeout: 7000 });
+    } else if (payload.full) {
+      toast({
+        title: 'Device synced - everything replaced',
+        sub: `${payload.adopted || 0} workspace${(payload.adopted || 0) === 1 ? '' : 's'}, settings and ${payload.cookies || 0} login cookie${(payload.cookies || 0) === 1 ? '' : 's'} now match the other device. Pages open signed in.`,
+        type: 'success', ic: 'check', timeout: 8000
+      });
+    } else {
+      toast({
+        title: 'Synced from another device',
+        sub: `${payload.adopted || 0} workspace${(payload.adopted || 0) === 1 ? '' : 's'} updated${payload.dropped ? `, ${payload.dropped} deleted` : ''} - nothing went backwards.`,
+        type: 'success', ic: 'check', timeout: 6000
+      });
+    }
   } else if (type && type.startsWith('update-')) {
     handleUpdateEvent(type, payload);
   }
@@ -274,6 +365,13 @@ export function runAction(action, extra = {}) {
     case 'next-tab': cycleTab(1); break;
     case 'prev-tab': cycleTab(-1); break;
     case 'new-workspace': newWorkspace(); break;
+    case 'tab-switcher': openSwitcher(); break;
+    case 'cycle-ws': cycleWorkspace(1); break;
+    case 'cycle-ws-back': cycleWorkspace(-1); break;
+    case 'undo-close': { const r = Tabs.undoClose(wsId); if (!r) toast({ title: 'Nothing to reopen', sub: 'No recently closed tab in this workspace.', type: 'info', ic: 'info', timeout: 2500 }); break; }
+    case 'lock': PH().lock.lock().catch(() => { }); break;
+    case 'reader': readerToggle(); break;
+    case 'pip': pipToggle(); break;
     case 'toggle-sidebar': import('./sidebar.js').then(m => m.toggleSidebar()); break;
     case 'settings': settingsModal(); break;
     case 'about': settingsModal('about'); break;
@@ -312,15 +410,25 @@ function onChromeKey(e) {
   else if (c && !a && k === 'l') { e.preventDefault(); runAction('focus-address'); }
   else if (c && !a && k === 'r' && !inField) { e.preventDefault(); runAction('reload'); }
   else if (c && !a && k === 'f') { e.preventDefault(); runAction('find'); }
+  else if (c && !a && k === 'k') { e.preventDefault(); runAction('tab-switcher'); }
+  else if (c && s && k === 't') { e.preventDefault(); runAction('undo-close'); }
+  else if (c && s && k === 'l') { e.preventDefault(); runAction('lock'); }
   else if (c && s && k === 'n') { e.preventDefault(); runAction('new-workspace'); }
   else if (c && !a && k === 'b') { e.preventDefault(); runAction('toggle-sidebar'); }
   else if (c && s && k === 'e') { e.preventDefault(); runAction('ext-panel'); }
   else if (c && s && k === 'i') { e.preventDefault(); runAction('devtools'); }
-  else if (c && !a && k === 'tab') { e.preventDefault(); runAction(s ? 'prev-tab' : 'next-tab'); }
+  // Ctrl+Tab cycles WORKSPACES (MRU, like OS alt-tab); the in-workspace tab
+  // cycling moves to Ctrl+PageUp/PageDown (beta.7)
+  else if (c && !a && k === 'tab') { e.preventDefault(); runAction(s ? 'cycle-ws-back' : 'cycle-ws'); }
+  else if (c && !a && (k === 'pageup' || k === 'pagedown')) { e.preventDefault(); runAction(k === 'pageup' ? 'prev-tab' : 'next-tab'); }
   else if (a && !c && k === 'arrowleft') { e.preventDefault(); runAction('back'); }
   else if (a && !c && k === 'arrowright') { e.preventDefault(); runAction('forward'); }
   else if (a && !c && k === 'home') { e.preventDefault(); runAction('home'); }
+  // Ctrl+1..9 jumps to that workspace tile (Alt+N keeps working)
+  else if (c && !a && !s && /^[0-9]$/.test(k)) { e.preventDefault(); runAction('ws-switch', { n: k === '0' ? 10 : Number(k) }); }
   else if (a && !c && /^[0-9]$/.test(k)) { e.preventDefault(); runAction('ws-switch', { n: k === '0' ? 10 : Number(k) }); }
+  else if (c && e.altKey && k === 'r') { e.preventDefault(); runAction('reader'); }
+  else if (c && e.altKey && k === 'p') { e.preventDefault(); runAction('pip'); }
   else if (!c && !a && k === 'f5' && !inField) { e.preventDefault(); runAction('reload'); }
   else if (!c && !a && k === 'f11') { e.preventDefault(); runAction('fullscreen'); }
 }
