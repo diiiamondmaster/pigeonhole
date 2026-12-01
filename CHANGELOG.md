@@ -1,5 +1,51 @@
 # Changelog
 
+## 1.2.0-beta.8 - 2026-12-01 (beta channel)
+
+**The "two identities should not share one IP" release.** Second autonomous
+maintenance pass: the roadmap's duplicate-exit warning shipped end to end, a
+real lock-screen bug fixed, and the LAN-sync suite updated to the protocol
+that actually exists. Six E2E suites green on this tree (44 + 31 + 22 + 8 +
+37 + 14 checks).
+
+### Added
+
+- **Duplicate-exit warning (roadmap item).** Two workspaces exiting through
+  the same address share one public IP - which defeats identity separation.
+  The pool already avoided handing out doubles (it shares an exit only as a
+  last resort), but nothing told you when it happened. Now:
+  - the pool keeps a live census of every exit address and who uses it
+    (`ph:pool-dupes` IPC), covering pool-assigned and custom proxies alike;
+  - workspace settings shows a warning pill naming the other workspace and
+    the shared address, live - it updates when an auto exit lands or rotates;
+  - typing a custom proxy whose address another workspace already exits
+    through (pool-routed ones included - previously only custom-vs-custom was
+    compared) flags it while you type, not just when you open the modal;
+  - the sidebar marks shared-exit tiles with a small amber dot; the hover
+    tooltip and the tile title say who shares the exit;
+  - nothing rotates automatically - you may have a reason, and swapping an
+    exit under a logged-in account would break it. The warning just says it.
+
+### Fixed
+
+- **The lock screen said "Wrong PIN" for your correct PIN.** After one wrong
+  attempt the brute-force backoff refuses every entry for a wait (1s, 2s,
+  4s...) - including the right PIN - but the lock screen only ever printed
+  "Wrong PIN", so an honest user retyping correctly saw the lie. It now shows
+  "Too many attempts - wait Ns" while the backoff runs.
+
+### Tests
+
+- The beta.7 feature suite was lagging behind two shipped changes: S7 now
+  honors the PIN backoff (and asserts the wait is reported), and S8 was
+  rewritten for the decision-driven LAN sync protocol - an unsolicited peer
+  bundle changes nothing, and a `sync-request` over the wire returns the full
+  bundle. The old checks tested the retired auto-merge model (37 checks now).
+- New duplicate-exit suite (`scripts/test-dupes.mjs`): the census starts
+  clean, reports both members of a shared exit, the modal warns live, a
+  direct workspace stays quiet, the typed warning catches pool collisions,
+  the sidebar dots appear and clear (14 checks).
+
 ## 1.2.0-beta.7 - 2026-12-01 (beta channel)
 
 **The "no silent failures in settings" release.** First autonomous

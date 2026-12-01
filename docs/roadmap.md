@@ -12,10 +12,13 @@
 - security hardening (1.2.0-beta.6): WebRTC leak closed, site-capability
   prompts, LAN-sync rate limits, app-lock throttling, updater helper
   randomization
+- the duplicate-IP warning (1.2.0-beta.8): when two workspaces share an
+  exit address, workspace settings shows a live warning naming the other
+  workspace, the custom fields flag a taken address while you type, and
+  the sidebar marks the tiles with an amber dot
 
 **Still planned for the 1.2 line:**
 
-- a duplicate-IP warning when two workspaces share an exit address
 - status dots on the sidebar tiles
 
 ## Later
