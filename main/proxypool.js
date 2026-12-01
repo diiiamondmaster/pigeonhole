@@ -486,53 +486,57 @@ async function refresh({ force = false } = {}) {
   st.inflight = (async () => {
     st.phase = 'fetching';
     st.sources = [];
-    try { await detectUserCountry(); } catch { }
-    const sources = getSources();
-    const lists = await Promise.allSettled(sources.map(async (s) => {
-      const text = await fetchUrl(s.url);
-      const cands = s.geonode ? parseGeonode(text, s.protocol) : (s.format === 'scheme' ? parseSchemeUrl(text, s.protocol) : parsePlain(text, s.protocol));
-      return { ...s, cands };
-    }));
-    // dedupe by ip:port (credential-carrying entry wins), keep source order
-    const byKey = new Map();
-    for (const r of lists) {
-      if (r.status !== 'fulfilled') { st.sources.push({ name: r.reason ? String(r.reason.message || r.reason).slice(0, 120) : 'failed', ok: false, count: 0 }); continue; }
-      const s = r.value;
-      st.sources.push({ name: s.name, ok: true, count: s.cands.length });
-      for (const c of s.cands) {
-        const prev = byKey.get(keyOf(c));
-        if (!prev || (!prev.username && c.username)) {
-          if (prev && !c.country) c.country = prev.country;   // carry geo over
-          byKey.set(keyOf(c), c);
+    try {
+      try { await detectUserCountry(); } catch { }
+      const sources = getSources();
+      const lists = await Promise.allSettled(sources.map(async (s) => {
+        const text = await fetchUrl(s.url);
+        const cands = s.geonode ? parseGeonode(text, s.protocol) : (s.format === 'scheme' ? parseSchemeUrl(text, s.protocol) : parsePlain(text, s.protocol));
+        return { ...s, cands };
+      }));
+      // dedupe by ip:port (credential-carrying entry wins), keep source order
+      const byKey = new Map();
+      for (const r of lists) {
+        if (r.status !== 'fulfilled') { st.sources.push({ name: r.reason ? String(r.reason.message || r.reason).slice(0, 120) : 'failed', ok: false, count: 0 }); continue; }
+        const s = r.value;
+        st.sources.push({ name: s.name, ok: true, count: s.cands.length });
+        for (const c of s.cands) {
+          const prev = byKey.get(keyOf(c));
+          if (!prev || (!prev.username && c.username)) {
+            if (prev && !c.country) c.country = prev.country;   // carry geo over
+            byKey.set(keyOf(c), c);
+          }
         }
       }
-    }
-    let cands = [...byKey.values()];
-    // warm start: previously verified first, then the rest in fetch order
-    const prevVerified = (st.verified || []).slice();
-    const prevKeys = new Set(prevVerified.map(keyOf));
-    cands.sort((a, b) => (prevKeys.has(keyOf(b)) ? 1 : 0) - (prevKeys.has(keyOf(a)) ? 1 : 0));
-    cands = cands.slice(0, MAX_CANDIDATES);
-    st.candidates = cands;
-    st.fetchedAt = now();
-    await enrichCountries(cands).catch(() => { });
-    if (!cands.length) {
-      // all sources failed and nothing new: keep the old verified set if any
-      st.phase = 'idle'; st.inflight = null;
-      saveCache();
+      let cands = [...byKey.values()];
+      // warm start: previously verified first, then the rest in fetch order
+      const prevVerified = (st.verified || []).slice();
+      const prevKeys = new Set(prevVerified.map(keyOf));
+      cands.sort((a, b) => (prevKeys.has(keyOf(b)) ? 1 : 0) - (prevKeys.has(keyOf(a)) ? 1 : 0));
+      cands = cands.slice(0, MAX_CANDIDATES);
+      st.candidates = cands;
+      st.fetchedAt = now();
+      await enrichCountries(cands).catch(() => { });
+      if (!cands.length) {
+        // all sources failed and nothing new: keep the old verified set if any
+        return status();
+      }
+      st.phase = 'checking';
+      // tier-2 direct control (fail-open: no gate when the target is down)
+      st.tier2Known = await controlTarget(getTier2Url()).catch(() => false);
+      const prevByKey = new Map(prevVerified.map(v => [keyOf(v), v]));
+      const fresh = await checkAll(cands, getCheckUrl(), prevByKey, st.tier2Known);
+      const keep = prevVerified.filter(v => freshOk(v) && now() - (v.verifiedAt || 0) < EXIT_FRESH_MS);
+      st.verified = mergeVerified(keep, fresh);
       return status();
+    } finally {
+      // a refresh promise that never settles wedges the pool forever (the
+      // single-flight guard would keep returning it): whatever happened,
+      // the flight is over and the phase is idle again
+      st.phase = 'idle';
+      st.inflight = null;
+      saveCache();
     }
-    st.phase = 'checking';
-    // tier-2 direct control (fail-open: no gate when the target is down)
-    st.tier2Known = await controlTarget(getTier2Url()).catch(() => false);
-    const prevByKey = new Map(prevVerified.map(v => [keyOf(v), v]));
-    const fresh = await checkAll(cands, getCheckUrl(), prevByKey, st.tier2Known);
-    const keep = prevVerified.filter(v => freshOk(v) && now() - (v.verifiedAt || 0) < EXIT_FRESH_MS);
-    st.verified = mergeVerified(keep, fresh);
-    st.phase = 'idle';
-    st.inflight = null;
-    saveCache();
-    return status();
   })();
   return st.inflight;
 }
@@ -686,7 +690,12 @@ async function assign(wsId, { region = 'any', force = false } = {}) {
   return applyExit(wsId, cand, region, { force: !!force });
 }
 
-async function rotate(wsId) {
+// rotate to a different verified exit. reload:true (default) lets the
+// renderer reload the workspace's active tab through the new route - right
+// for user-initiated rotations. The watchdog heal path passes reload:false:
+// IT retries the exact failed page itself, and a proxy-applied reload would
+// reload the page the webview still shows instead of the one that failed.
+async function rotate(wsId, { reload = true } = {}) {
   if (OFF()) throw new Error('pool disabled');
   const ws = hook.store.getWorkspace(wsId);
   if (!ws) throw new Error('no such workspace');
@@ -695,7 +704,7 @@ async function rotate(wsId) {
   const region = (ws.proxy && ws.proxy.prefRegion) || 'any';
   const cand = pick(region, { exclude: cur });
   if (!cand) throw new Error('No alternative exit in the pool right now');
-  return applyExit(wsId, cand, region, { force: true });   // rotate is an explicit user action
+  return applyExit(wsId, cand, region, { force: true, reload });   // rotate is an explicit user action
 }
 
 // ---- real-page feedback (renderer reports load outcomes) ----
@@ -874,29 +883,49 @@ async function swapExit(wsId, ws, oldEntry, cand, reason) {
   } catch { return false; }
 }
 
-// watchdog entry: called when a page fails with proxy-flavoured errors.
+// watchdog entry: called when a page fails with a network-flavoured error.
 // The supervisor usually catches dead exits first; this is the visible-error
-// backstop and rotates with a page retry.
+// backstop. PROBE-GATED: one quick tier-1 probe of the CURRENT exit decides
+// before anything rotates - a page can fail for the site's own reasons
+// (timeout, refused, bad DNS), and blindly rotating a healthy exit for a dead
+// site churned routes for nothing. Only a probe-dead exit rotates, and the
+// page that failed is retried through the new route by the caller.
 const healLog = new Map();   // wsId -> {t, n}
-async function heal(wsId) {
+async function healInner(wsId) {
   if (OFF()) return { rotated: false };
   const ws = hook.store.getWorkspace(wsId);
   if (!ws || !ws.proxy || !ws.proxy.enabled || ws.proxy.mode !== 'auto') return { rotated: false };
   const l = healLog.get(wsId) || { t: 0, n: 0 };
   const t = now();
   if (t - l.t > 10 * 60 * 1000) l.n = 0;         // window reset
-  if (t - l.t < 12000 || l.n >= 8) return { rotated: false, limited: true };
+  if (t - l.t < 12000 || l.n >= 16) return { rotated: false, limited: true };
   l.t = t; l.n += 1; healLog.set(wsId, l);
-  // blame the exit right away: the supervisor will retire it from standbys
+  // blame-check: is the assigned exit actually dead? The probe feeds the
+  // exit's live score either way, so a false alarm still costs nothing.
   try {
     const key = `${ws.proxy.host}:${ws.proxy.port}`;
     const v = st.verified.find(x => keyOf(x) === key);
-    if (v) noteProbe(v, null);
-  } catch { }
+    if (v) {
+      const ms = await probe('pool-heal', v, getCheckUrl(), 4000);
+      noteProbe(v, ms);
+      if (ms != null) return { rotated: false, exitAlive: true };
+    }
+  } catch { /* fall through and rotate */ }
   try {
-    const proxy = await rotate(wsId);
+    // reload:false - the page that failed is retried by the renderer's
+    // did-fail-load handler itself, at its exact URL
+    const proxy = await rotate(wsId, { reload: false });
     return { rotated: true, proxy };
   } catch { return { rotated: false, reason: 'no exit available' }; }
+}
+// heals are serialized: the probe rides the shared 'pool-heal' scratch
+// session, and two failing tabs probing at once would read each other's
+// proxy rules and blame the wrong exit
+let healChain = Promise.resolve();
+function heal(wsId) {
+  const run = healChain.then(() => healInner(wsId));
+  healChain = run.catch(() => { });
+  return run;
 }
 
 async function bulk() {

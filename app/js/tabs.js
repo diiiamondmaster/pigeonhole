@@ -12,6 +12,35 @@ import { toast } from './toasts.js';
 
 const NTP = (wsId) => `pigeonhole://newtab?ws=${wsId}`;
 
+// ---------- error-page URL helpers ----------
+// Chromium canonicalizes pigeonhole://error?code=.. to pigeonhole://error/?..
+// A tab parked on the error page carries its real target in the url= param -
+// the only way to get it back out (a plain reload() would reload the error
+// page itself, which is exactly the "reload button does nothing" complaint).
+const ERROR_URL_RE = /^pigeonhole:\/\/error\/?(?:[?#]|$)/i;
+function isErrorUrl(u) { return ERROR_URL_RE.test(u || ''); }
+function errorTarget(u) {
+  if (!isErrorUrl(u)) return null;
+  const m = /[?&]url=([^&]*)/.exec(u || '');
+  if (!m) return null;
+  try {
+    const t = decodeURIComponent(m[1]);
+    return /^https?:\/\//i.test(t) ? t : null;
+  } catch { return null; }
+}
+
+// network-flavoured load failures: proxy/tunnel/SOCKS errors, timeouts,
+// resets, refusals, unreachable addresses, unresolved names. Certificate
+// problems (-200s), user aborts (-3) and "the machine is offline" (-106) are
+// NOT: no exit swap ever fixes those, and rotating on them churns the route.
+// The actual rotation decision is probe-gated in the main process (a quick
+// liveness check of the assigned exit) - this list only decides WHO to ask.
+const NET_ERR_CODES = [-100, -101, -102, -103, -104, -105, -107, -109, -118, -120, -121, -130, -131, -133, -137];
+const NET_ERR_DESC = /proxy|socks|tunnel|timed?\s*out|network\s*changed|connection|resolve|unreachable/i;
+function isNetFlavoured(e) {
+  return NET_ERR_CODES.includes(e.errorCode) || NET_ERR_DESC.test(String(e.errorDescription || ''));
+}
+
 // keep the address-bar suggestions fresh without hammering IPC on every title change
 const refreshSoon = debounce(() => { S.refresh().then(() => bus.emit('history-refreshed')); }, 900);
 
@@ -105,8 +134,11 @@ export function restoreWorkspace(wsId, storedTabs, { lazy = false } = {}) {
   mountWorkspace(wsId);
   const list = (storedTabs || []).map(t => ({
     id: t.id || newTabId(),
-    // NTP tabs are always re-pointed at this workspace so the page gets the right data
-    url: !t.url || /^pigeonhole:\/\/newtab/.test(t.url) ? NTP(wsId) : t.url,
+    // NTP tabs are always re-pointed at this workspace so the page gets the right data;
+    // a tab that was parked on the error page restores to its REAL target - a
+    // relaunch should never come back to a stale error page (the "open the app
+    // and every tab is an error" complaint)
+    url: !t.url || /^pigeonhole:\/\/newtab/.test(t.url) ? NTP(wsId) : (errorTarget(t.url) || t.url),
     title: t.title || '',
     favicon: t.favicon || null, active: !!t.active, pinned: !!t.pinned, loading: false,
     suspended: true, domReady: false, zoom: 1
@@ -232,24 +264,26 @@ function buildWebview(wsId, tab) {
       const q = `pigeonhole://error?code=${encodeURIComponent(e.errorCode)}&desc=${encodeURIComponent(e.errorDescription || '')}&url=${encodeURIComponent(target)}`;
       try { wv.loadURL(q); } catch { wv.setAttribute('src', q); }
     };
-    // free-pool auto-heal: a proxy-flavoured failure on an auto-routed
-    // workspace rotates the exit and retries before showing an error page
-    const proxyish = /proxy|socks|tunnel/i.test(String(e.errorDescription || '')) || [-130, -131, -133, -137].includes(e.errorCode);
-    if (proxyish) {
+    // free-pool auto-heal: any NETWORK-flavoured failure on an auto-routed
+    // workspace gets one quick exit probe before anything is shown. A dead
+    // exit rotates and the failed page retries itself at its exact URL (both
+    // for the active tab and background ones); a still-healthy exit means
+    // the failure is the site's own (timeout on a slow day, refused, bad
+    // DNS) and goes straight to the honest error page. Blindly rotating
+    // healthy exits for dead sites churned routes for nothing.
+    if (isNetFlavoured(e)) {
       const ws = S.ws(wsId);
       if (ws && ws.proxy && ws.proxy.mode === 'auto') {
         PH().pool.heal(wsId).then((r) => {
           if (r && r.rotated) {
-            // proxy-applied reloads the active tab of this workspace; if it
-            // is not active, force it from here
             const url = e.validatedURL || tab.url || safeUrl(wv);
-            try { if (!isActiveTab(wsId, tab)) wv.loadURL(url); } catch { }
+            try { wv.loadURL(url); } catch { }
             toast({ title: 'Exit rotated automatically', sub: 'The free-pool exit for this workspace died - Pigeonhole swapped it and retried.', type: 'info', ic: 'globe', timeout: 6000 });
           } else {
             showErrorPage();
           }
         }).catch(() => showErrorPage());
-        return;   // hold off the error page until the rotation resolves
+        return;   // hold off the error page until the probe resolves
       }
     }
     showErrorPage();
@@ -380,22 +414,43 @@ export function reload(wsId) {
   if (!wv || !t) return;
   let cur = '';
   try { cur = wv.getURL() || ''; } catch { }
-  if (/^pigeonhole:\/\/error\//i.test(cur)) {
-    let target = '';
-    const m = /[?&]url=([^&]*)/.exec(cur);
-    if (m) { try { target = decodeURIComponent(m[1]); } catch { } }
-    if (target && /^https?:\/\//i.test(target)) {
-      t.lastError = null;
-      t.url = target;
-      loadWebview(wv, t);
-      render(wsId);
-      return;
-    }
+  const target = errorTarget(cur);
+  if (target) {
+    t.lastError = null;
+    t.url = target;
+    loadWebview(wv, t);
+    render(wsId);
+    return;
   }
   try { wv.reload(); } catch {
     // the webview is not interactive yet (still attaching): re-apply src
     try { wv.setAttribute('src', t.url || NTP(wsId)); } catch { }
   }
+}
+
+// Auto-retry after an exit rotation: every tab of this workspace parked on
+// the error page goes back to its real target. Supervisor swaps are
+// reload:false on purpose (rendered pages keep working) - without this the
+// tab that already failed stayed on the error page until manually reloaded,
+// which is exactly the "I have to hit reload all the time" complaint.
+export function retryFailedTabs(wsId) {
+  const c = containers.get(wsId);
+  if (!c) return 0;
+  let n = 0;
+  for (const t of tabs.get(wsId) || []) {
+    const wv = c.views.get(t.id);
+    if (!wv) continue;
+    let cur = '';
+    try { cur = wv.getURL() || ''; } catch { continue; }
+    const target = errorTarget(cur);
+    if (target) {
+      t.lastError = null;
+      t.url = target;
+      try { wv.loadURL(target); n++; } catch { }
+    }
+  }
+  if (n) render(wsId);
+  return n;
 }
 export function canGoBack(wsId) { try { return !!webviewOf(wsId)?.canGoBack(); } catch { return false; } }
 export function canGoForward(wsId) { try { return !!webviewOf(wsId)?.canGoForward(); } catch { return false; } }
@@ -434,6 +489,25 @@ export function switchWorkspace(wsId, { fromBoot = false } = {}) {
   bus.emit('tab-activated', { wsId, tab: currentTab(wsId) });
   bus.emit('active-tab-updated', { wsId, tab: currentTab(wsId) });
   PH().ui.set({ activeWsId: wsId });
+}
+
+// Full-sync reconciliation (beta.10): a Sync FROM replaced the whole store -
+// workspaces and tab lists changed underneath the live DOM. Destroy every
+// container and rebuild from the fresh snapshot (the active workspace reloads
+// once; the rest mount lazily on first open, exactly like a boot). Without
+// this, the replaced workspaces' containers and webviews kept running under
+// the sidebar forever while the visible state pretended to be the new one.
+export function reconcileWorkspaces() {
+  const ids = S.workspaces().map(w => w.id);
+  for (const id of [...containers.keys()]) destroyWorkspace(id);
+  let active = S.getActiveWsId();
+  if (!active || !ids.includes(active)) active = ids[0] || null;
+  if (!active) return;
+  S.setActiveWsId(active);
+  for (const id of ids) {
+    if (id !== active) restoreWorkspace(id, S.tabsFor(id), { lazy: true });
+  }
+  switchWorkspace(active);
 }
 
 // ---------- tab strip rendering ----------
