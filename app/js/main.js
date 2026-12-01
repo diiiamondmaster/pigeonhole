@@ -243,6 +243,9 @@ function handleEvent({ type, payload }) {
   } else if (type === 'pool-rotation') {
     // the supervisor swapped this workspace's exit on its own
     S.refresh().then(() => { renderTopbar(); renderStatusbar(); });
+    // tabs parked on the error page by the dead exit get their real target
+    // reloaded through the new one - rendered pages never reloaded at all
+    if (payload.wsId) Tabs.retryFailedTabs(payload.wsId);
     if (payload.wsId && payload.wsId === S.getActiveWsId()) {
       const old = payload.old || {};
       const neu = payload.proxy || {};
@@ -279,7 +282,15 @@ function handleEvent({ type, payload }) {
       type: payload.imported ? 'success' : 'info', ic: 'check', timeout: 6500
     });
   } else if (type === 'state-changed') {
-    S.refresh().then(() => { applyUiPrefs(); renderSidebar(); renderTopbar(); });
+    S.refresh().then(() => {
+      applyUiPrefs(); renderSidebar(); renderTopbar();
+      // a full sync replaced the whole store - rebuild the live containers so
+      // the DOM matches the new truth (replaced workspaces kept running otherwise)
+      if (payload && payload.reason === 'lan-full-sync') {
+        Tabs.reconcileWorkspaces();
+        renderSidebar(); renderTopbar(); renderStatusbar();
+      }
+    });
   } else if (type === 'pool-migrated') {
     // one-time upgrade notice: existing workspaces just got pool exits
     S.refresh().then(() => { renderSidebar(); renderTopbar(); renderStatusbar(); });

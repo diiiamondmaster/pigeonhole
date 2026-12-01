@@ -137,6 +137,12 @@ function adoptWorkspace(bws) {
     identity: null, accounts: [], quickLinks: [], proxy: null, group: null,
     createdAt: bws.createdAt || Date.now(), backups: []
   };
+  // a workspace adopted by a sync must get a FULL session right away
+  // (protocol + downloads + extension wiring): sessions attached lazily at
+  // webview-mount time left sync-adopted workspaces unable to load their own
+  // new-tab and error pages (pigeonhole:// had no handler in the partition)
+  try { if (sessionForPartition) sessionForPartition('persist:' + bws.id); } catch { }
+  try { require('./traffic').hook(bws.id); } catch { }
   ws.name = String(bws.name || ws.name).slice(0, 80);
   ws.hue = bws.hue || ws.hue;
   ws.group = bws.group || null;
@@ -227,8 +233,7 @@ function mergeBundle(bundle) {
     if (!lws) { adoptWorkspace(enriched); res.adopted++; res.changed++; }
     else if (bAt > (lws.updatedAt || 0)) { adoptWorkspace(enriched); res.adopted++; res.changed++; }
     else res.skipped++;
-  }
-  // incoming tombstones: delete local workspaces whose clock is older
+  }  // incoming tombstones: delete local workspaces whose clock is older
   for (const [id, at] of Object.entries(bundle.deleted || {})) {
     const lws = st.workspaces.find(w => w.id === id);
     if (lws && (lws.updatedAt || 0) < at) {

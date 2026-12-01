@@ -32,6 +32,8 @@ const os = require('os');
 const syncCore = require('./sync');
 const netwatch = require('./netwatch');
 
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
 const DEFAULT_PORT = 47888;
 // discovery beacon: multicast group + port. Multicast (not broadcast) is
 // the load-bearing choice: every Pigeonhole on the machine/network that
@@ -86,12 +88,42 @@ const passphrase = () => store.decryptSecret(cfg().pass);
 const enabled = () => !!(cfg().pass && passphrase());
 
 // ---------- framing: [4-byte BE length][sealed JSON] ----------
-function writeFrame(sock, obj) {
-  if (process.env.PH_LANDEBUG) console.error('[lansync-dbg] write', obj.kind, 'to', sock.remotePort);
+function frameBytes(obj) {
   const body = syncCore.seal(obj, passphrase());
   const head = Buffer.alloc(4);
   head.writeUInt32BE(body.length, 0);
-  sock.write(Buffer.concat([head, body]));
+  return Buffer.concat([head, body]);
+}
+function writeFrame(sock, obj) {
+  if (process.env.PH_LANDEBUG) console.error('[lansync-dbg] write', obj.kind, 'to', sock.remotePort);
+  sock.write(frameBytes(obj));
+}
+// a write that KNOWS it landed. The first dial between two freshly linked
+// devices can lose the connection tie-break moments after the socket was
+// registered - a Sync click that wrote into that dying socket then did
+// NOTHING, silently, forever. This resolves false instead, so the caller can
+// redial and retry (the socket's close fires before the flush callback).
+function writeFrameSafe(sock, obj) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      clearTimeout(guard);
+      try { sock.removeListener('close', onClose); } catch { }
+      resolve(ok);
+    };
+    const onClose = () => finish(false);
+    // a connection that dies silently (no RST) never fires close and never
+    // flush-errors: never leave the caller's button hanging forever
+    const guard = setTimeout(() => finish(false), 15000);
+    guard.unref?.();
+    try {
+      if (sock.destroyed) return finish(false);
+      sock.once('close', onClose);
+      sock.write(frameBytes(obj), (err) => finish(!err));
+    } catch { finish(false); }
+  });
 }
 
 function makeReader(onFrame, onGarbage) {
@@ -207,7 +239,10 @@ async function buildFullBundle() {
   const sessions = {};
   for (const w of store.state.workspaces) {
     const s = await captureSession(w.id);
-    if (s) sessions[w.id] = s;
+    // empty sessions travel as absence, not as an empty entry: restoring
+    // "no cookies" is a no-op, and touching a cookie-less partition on the
+    // receiver buys a flush for nothing
+    if (s && s.cookies && s.cookies.length) sessions[w.id] = s;
   }
   b.sessions = sessions;
   b.kind = 'full';
@@ -261,7 +296,12 @@ async function applyFullBundle(bundle) {
   for (const wsId of touched) {
     try {
       const ses = sessionForPartition('persist:' + wsId);
-      if (ses && ses.cookies && ses.cookies.flushStore) await new Promise(r => ses.cookies.flushStore(() => r()));
+      // a flushStore on a partition with nothing to flush can stay silent
+      // forever - bound it so the sync can never wedge after the merge
+      await Promise.race([
+        new Promise(r => { try { ses.cookies.flushStore(() => r()); } catch { r(); } }),
+        new Promise(r => { const t = setTimeout(r, 3000); t.unref?.(); })
+      ]);
     } catch { }
   }
   store._renumber();
@@ -303,7 +343,7 @@ function handleFrame(obj, sock) {
       p.lastError = null;
       peers.set(obj.device, p);
       noteSeen(obj.device, p.name, sockAddr(sock, obj.port), 'link');
-      send('lan-status', status());
+      pushStatus();
       // answer with OUR hello (so the client side registers us too),
       // then nothing else: data moves only on an explicit sync request.
       // reply:true marks the answer - it must not be answered again or
@@ -318,7 +358,17 @@ function handleFrame(obj, sock) {
         try {
           const b = await buildFullBundle();
           b.deviceName = deviceName();   // so the requester's toast can name us
-          writeFrame(sock, { kind: 'full', bundle: b });
+          const ok = await writeFrameSafe(sock, { kind: 'full', bundle: b, nonce: obj.nonce || undefined });
+          if (!ok) {
+            // the reply ran into a dead socket (the connection tie-break can
+            // kill a just-registered one): redial the requester and say so -
+            // their side gets a visible "sync failed" instead of silence
+            const p = obj.device ? peers.get(obj.device) : null;
+            if (p && p.addr) {
+              const s2 = await connectTo(p.addr);
+              if (s2 && !s2.destroyed) writeFrame(s2, { kind: 'sync-error', error: 'connection dropped mid-transfer - try again' });
+            }
+          }
         } catch (e) {
           writeFrame(sock, { kind: 'sync-error', error: String(e.message || e).slice(0, 120) });
         }
@@ -326,10 +376,18 @@ function handleFrame(obj, sock) {
       break;
     }
     case 'full': {
+      // transfer tracking: the puller's pending marker clears the moment the
+      // bundle ARRIVES (before the async apply - arrival is the thing the
+      // connection race can eat)
+      if (obj.nonce) pendingPulls.delete(obj.nonce);
       (async () => {
         try {
           const r = await applyFullBundle(obj.bundle);
           if (r.ok) {
+            // tell the pusher their bundle landed and applied (best effort -
+            // a dropped ack just means their side reports a timeout, not a
+            // silent success)
+            if (obj.nonce) { try { await writeFrameSafe(sock, { kind: 'sync-ack', nonce: obj.nonce }); } catch { } }
             send('state-changed', { reason: 'lan-full-sync' });
             send('sync-merged', { adopted: r.adopted, peerName: (obj.bundle.deviceName || null), full: true, cookies: r.cookies });
           } else {
@@ -341,9 +399,13 @@ function handleFrame(obj, sock) {
       })();
       break;
     }
+    case 'sync-ack': {
+      if (obj.nonce) pendingPushes.delete(obj.nonce);
+      break;
+    }
     case 'sync-error': {
       for (const [id, p] of peers) if (p.sock === sock) p.lastError = String(obj.error || 'sync failed').slice(0, 120);
-      send('lan-status', status());
+      pushStatus();
       break;
     }
     default: break;
@@ -365,7 +427,7 @@ function wireSocket(sock) {
         peers.set(id, p);
       }
     }
-    send('lan-status', status());
+    pushStatus();
   });
   const reader = makeReader((obj) => {
     if (DBG) console.error('[lansync-dbg] frame', obj.kind, 'from', sock.remotePort);
@@ -385,7 +447,7 @@ function startServer() {
   server.on('error', (e) => {
     console.error('[lansync] server error:', e.message);
     cfg().lastError = String(e.message || e);
-    send('lan-status', status());
+    pushStatus();
   });
   return new Promise((resolve) => {
     const tryListen = (p, attempt) => {
@@ -517,6 +579,16 @@ function noteSeen(id, name, addr, via) {
   s.via = via || s.via;
   s.lastSeenAt = Date.now();
 }
+// status pushes only reach the renderer while somebody is listening: the
+// Sync panel polls ph:lan-status every 2s while open, so pushes are interesting
+// only in that window. Otherwise the 3s sweep serialized the whole device
+// list over IPC forever, even with sync enabled and the panel closed.
+let lastStatusPullAt = 0;
+function noteStatusPull() { lastStatusPullAt = Date.now(); }
+function pushStatus() {
+  if (Date.now() - lastStatusPullAt > 30000) return;
+  try { send('lan-status', status()); } catch { }
+}
 function sweepSeen() {
   const now = Date.now();
   for (const [id, s] of seen) {
@@ -525,7 +597,7 @@ function sweepSeen() {
       seen.delete(id);
     }
   }
-  send('lan-status', status());
+  pushStatus();
 }
 
 // ---------- public surface ----------
@@ -580,7 +652,7 @@ function stop() {
   for (const [, p] of peers) { try { p.sock && p.sock.destroy(); } catch { } }
   peers.clear();
   seen.clear();
-  send('lan-status', status());
+  pushStatus();
 }
 
 function setup({ passphrase: pass, deviceName: name }) {
@@ -616,7 +688,7 @@ function linkDevice({ id, secret }) {
   rememberLink(id, secret, s.name);
   // dial immediately so the sync buttons come alive
   if (s.addr) connectTo(s.addr);
-  send('lan-status', status());
+  pushStatus();
   return status();
 }
 function unlinkDevice(id) {
@@ -654,19 +726,69 @@ async function ensureConnected(id) {
   }
   return peers.get(id);
 }
-async function syncFrom(id) {
-  const q = await ensureConnected(id);
-  if (!q || !q.sock || q.sock.destroyed) throw new Error('device not connected - it will reconnect on its own; try again in a moment');
-  writeFrame(q.sock, { kind: 'sync-request' });
-  return { ok: true, requested: true };
+// write a sync frame and MAKE SURE it landed; a socket that died under the
+// write (the first-dial tie-break race) gets one fresh dial and one retry -
+// a Sync click must never silently do nothing
+async function syncWrite(id, build) {
+  for (let i = 0; i < 2; i++) {
+    const q = await ensureConnected(id);
+    if (!q || !q.sock || q.sock.destroyed) break;
+    const ok = await writeFrameSafe(q.sock, build());
+    if (ok) return true;
+  }
+  return false;
 }
-async function syncTo(id) {
-  const q = await ensureConnected(id);
-  if (!q || !q.sock || q.sock.destroyed) throw new Error('device not connected - it will reconnect on its own; try again in a moment');
+// transfer tracking: which sync frames we are still waiting to hear back
+// about. A sync click must never silently do nothing: the puller waits for
+// the bundle to ARRIVE, the pusher waits for the receiver's ack - a
+// connection that dies mid-transfer gets one fresh re-request, then a
+// visible failure.
+const pendingPulls = new Map();   // nonce -> { at, tries }
+const pendingPushes = new Map();  // nonce -> { at, tries }
+const newNonce = () => 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+async function syncFrom(id, { waitMs = 45000 } = {}) {
+  const nonce = newNonce();
+  const sendReq = () => syncWrite(id, () => ({ kind: 'sync-request', device: store.state.sync.deviceId, nonce }));
+  if (!(await sendReq())) throw new Error('device not connected - it will reconnect on its own; try again in a moment');
+  pendingPulls.set(nonce, { at: Date.now(), tries: 1 });
+  const deadline = Date.now() + waitMs;
+  while (Date.now() < deadline) {
+    await sleep(1200);
+    if (!pendingPulls.has(nonce)) return { ok: true, pulled: true };
+    const pend = pendingPulls.get(nonce);
+    // the connection died under the transfer (the first dial after linking
+    // can lose the tie-break race): one re-request on a fresh line
+    if (pend.tries === 1 && Date.now() - pend.at > 8000 && !(peers.get(id)?.sock)) {
+      pend.tries = 2; pend.at = Date.now();
+      if (await sendReq()) pendingPulls.set(nonce, pend);
+      else break;
+    }
+  }
+  pendingPulls.delete(nonce);
+  throw new Error('the transfer did not complete - the connection dropped; both devices reconnect on their own; try again in a moment');
+}
+
+async function syncTo(id, { waitMs = 45000 } = {}) {
   const b = await buildFullBundle();
   b.deviceName = deviceName();   // so the receiver's toast can name us
-  writeFrame(q.sock, { kind: 'full', bundle: b });
-  return { ok: true, pushed: true };
+  const nonce = newNonce();
+  const sendPush = () => syncWrite(id, () => ({ kind: 'full', bundle: b, nonce }));
+  if (!(await sendPush())) throw new Error('device not connected - it will reconnect on its own; try again in a moment');
+  pendingPushes.set(nonce, { at: Date.now(), tries: 1 });
+  const deadline = Date.now() + waitMs;
+  while (Date.now() < deadline) {
+    await sleep(1200);
+    if (!pendingPushes.has(nonce)) return { ok: true, pushed: true };
+    const pend = pendingPushes.get(nonce);
+    if (pend.tries === 1 && Date.now() - pend.at > 8000 && !(peers.get(id)?.sock)) {
+      pend.tries = 2; pend.at = Date.now();
+      if (await sendPush()) pendingPushes.set(nonce, pend);
+      else break;
+    }
+  }
+  pendingPushes.delete(nonce);
+  throw new Error('the other device did not confirm the transfer - the connection may have dropped; check its screen or try again');
 }
 
 function init(storeRef, sendRef, sessionForPartitionRef) {
@@ -693,8 +815,8 @@ function init(storeRef, sendRef, sessionForPartitionRef) {
   // the renderer never came up - root cause never fully explained, but
   // registering it is correct anyway: status refreshes after saves)
   if (unhookFlush) unhookFlush();
-  unhookFlush = store.onFlush(() => { try { send('lan-status', status()); } catch { } });
+  unhookFlush = store.onFlush(() => { try { pushStatus(); } catch { } });
   if (enabled()) start();
 }
 
-module.exports = { init, start, stop, setup, disable, status, setDeviceName, setPort, linkDevice, unlinkDevice, addPeer, removePeer: unlinkDevice, syncFrom, syncTo };
+module.exports = { init, start, stop, setup, disable, status, noteStatusPull, setDeviceName, setPort, linkDevice, unlinkDevice, addPeer, removePeer: unlinkDevice, syncFrom, syncTo };
