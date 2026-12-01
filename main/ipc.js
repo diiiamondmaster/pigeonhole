@@ -85,10 +85,13 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
       ws.proxy = { ...src.proxy };
     }
     store.save();
-    // the source workspace's tabs ride along (fresh tab ids on restore)
+    // the source workspace's tabs ride along; store.saveTabs stamps fresh ids
+    // on entries without one - a duplicated workspace with several tabs used
+    // to end up with every tab sharing the SAME id (String(undefined)), which
+    // made them fight over one webview
     const srcTabs = store.getTabs(src.id);
     if (Array.isArray(srcTabs) && srcTabs.length) {
-      store.saveTabs(ws.id, srcTabs.map(t => ({ ...t, id: undefined, active: false })));
+      store.saveTabs(ws.id, srcTabs.map(t => ({ ...t, id: null, active: false })));
     }
     sessionForPartition('persist:' + ws.id);
     traffic.hook(ws.id);
@@ -113,6 +116,7 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     if (!ws) return false;
     store.deleteWorkspace(wsId);
     backups.removeFor(wsId);   // captured backup files die with their workspace
+    traffic.forget(wsId);      // meter bookkeeping dies with it too
     send('state-changed', { reason: 'ws-removed', wsId });
     // wipe the partition data on disk (best effort)
     try {
@@ -535,7 +539,9 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
   });
 
   // ---------- cross-device sync (beta.9: discovery + link + directional push) ----------
-  ipcMain.handle('ph:lan-status', () => lansync.status());
+  // status pulls also arm the push window: pushes flow only while the Sync
+  // panel (or anything else) is actually listening
+  ipcMain.handle('ph:lan-status', () => { lansync.noteStatusPull(); return lansync.status(); });
   ipcMain.handle('ph:lan-setup', (_e, { passphrase, deviceName } = {}) => {
     if (typeof passphrase !== 'string' || passphrase.length < 4) throw bad('passphrase too short (4+ chars)');
     return lansync.setup({ passphrase, deviceName: str(deviceName, 40) });

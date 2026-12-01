@@ -54,6 +54,13 @@ function read() {
   for (const [wsId, c] of counters) out[wsId] = { down: c.down, up: c.up, since: c.since };
   return out;
 }
+// a deleted workspace drops its hook bookkeeping too (its session object is
+// cached by partition name - the traffic listener itself stays, but the sets
+// never grow stale)
+function forget(wsId) {
+  hooked.delete(wsId);
+  counters.delete(wsId);
+}
 function fmt(bytes) {
   if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(2) + ' GB';
   if (bytes >= 1024 ** 2) return (bytes / 1024 ** 2).toFixed(1) + ' MB';
@@ -61,4 +68,4 @@ function fmt(bytes) {
   return bytes + ' B';
 }
 
-module.exports = { attach, hook, read, fmt };
+module.exports = { attach, hook, forget, read, fmt };

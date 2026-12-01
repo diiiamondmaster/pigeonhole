@@ -377,7 +377,12 @@ class Store {
   saveTabs(wsId, tabs) {
     if (!this.getWorkspace(wsId)) return;
     const clean = (Array.isArray(tabs) ? tabs : []).filter(t => t && typeof t.url === 'string').map(t => ({
-      id: String(t.id), url: t.url, title: String(t.title || ''), active: !!t.active, pinned: !!t.pinned,
+      // entries without a usable id get a fresh one: duplicated workspaces
+      // pass their tabs through here id-less, and a fallback of
+      // String(undefined) once made every cloned tab share ONE id (and one
+      // webview) - fresh ids keep each tab its own
+      id: (typeof t.id === 'string' && t.id.trim()) ? t.id : 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+      url: t.url, title: String(t.title || ''), active: !!t.active, pinned: !!t.pinned,
       favicon: typeof t.favicon === 'string' ? t.favicon.slice(0, 200000) : null
     }));
     this.state.tabs[wsId] = clean;
