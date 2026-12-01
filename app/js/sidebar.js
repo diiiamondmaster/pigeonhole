@@ -18,6 +18,37 @@ import { toast } from './toasts.js';
 // switch.
 const recency = [];
 
+// duplicate-exit hints: which workspaces share an exit address (one public
+// IP). Fetched from the main process pool census and refreshed with every
+// sidebar render; each affected tile carries a small amber dot and the
+// hover tooltip names the other workspace. Nothing blocks the render - the
+// dots appear a moment later when the census answers.
+const dupMap = new Map();   // wsId -> { exit, others: [{ num, name }] }
+async function refreshDupHints() {
+  let dupes = [];
+  try { dupes = (await PH().pool.dupes()) || []; } catch { }
+  dupMap.clear();
+  for (const g of dupes) {
+    for (const m of g.members) {
+      dupMap.set(m.wsId, { exit: g.exit, others: g.members.filter(x => x.wsId !== m.wsId) });
+    }
+  }
+  applyDupHints();
+}
+function applyDupHints() {
+  const root = qs('#wsTiles');
+  if (!root) return;
+  for (const t of root.querySelectorAll('.ws-tile')) {
+    const id = t.dataset.ws;
+    const hit = dupMap.get(id);
+    let dot = t.querySelector('.ws-dup-dot');
+    if (hit) {
+      if (!dot) { dot = el('span', { class: 'ws-dup-dot' }); t.append(dot); }
+      t.title = `Shared exit: ${hit.exit} - also used by ${hit.others.map(o => `Workspace ${o.num}${o.name && !/^Workspace \d+$/.test(o.name) ? ` (${o.name})` : ''}`).join(', ')}`;
+    } else if (dot) dot.remove();
+  }
+}
+
 export function renderSidebar() {
   const tilesRoot = qs('#wsTiles');
   tilesRoot.replaceChildren();
@@ -78,6 +109,7 @@ export function renderSidebar() {
   }
 
   applyBars();
+  refreshDupHints();   // async - dots land when the census answers
   requestAnimationFrame(fitColumns);
   applyCollapsed(S.snap()?.ui?.sidebarCollapsed);
 }
@@ -198,7 +230,10 @@ function showTip(tile, w) {
         `<span style="color:var(--text-faint)">${w.identity ? escapeHtml(w.identity.email) : 'No email yet — click + to set one up'}</span>` +
         (proxied
           ? `<br><span style="color:var(--accent)">exit: ${w.proxy.mode === 'auto' ? 'auto · ' : ''}${escapeHtml(String(w.proxy.scheme).toUpperCase())} ${escapeHtml(w.proxy.host)}:${w.proxy.port}${w.proxy.mode === 'auto' && w.proxy.country ? ' · ' + escapeHtml(w.proxy.country) : ''}</span>`
-          : `<br><span style="color:var(--text-faint)">direct connection</span>`)
+          : `<br><span style="color:var(--text-faint)">direct connection</span>`) +
+        (dupMap.has(w.id)
+          ? `<br><span style="color:var(--accent)">shared exit: also used by ${dupMap.get(w.id).others.map(o => `Workspace ${o.num}`).join(', ')}</span>`
+          : '')
     });
     document.body.append(tipEl);
     const r = tile.getBoundingClientRect();
@@ -491,6 +526,10 @@ export function initSidebar() {
   qs('#collapseBtn').addEventListener('click', toggleSidebar);
   qs('#expandBtn').addEventListener('click', toggleSidebar);
   bus.on('ws-updated', () => renderSidebar());
+
+  // proxy state can change without a workspace update (pool rotate, custom
+  // save) - re-render covers the tiles, and the dup census rides along
+  bus.on('chrome-updated', () => refreshDupHints());
 
   // recency: every activation becomes the head of the trail; the bars of
   // tiles you switch away from fade one step per later switch. The active

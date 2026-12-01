@@ -138,6 +138,17 @@ img { -webkit-user-drag: none; }
   box-shadow: 0 0 7px hsl(var(--h) 70% 55% / 0.75);
 }
 
+/* duplicate-exit hint: a small amber dot on tiles whose exit address is
+   shared with another workspace - two identities on one public IP. Quiet by
+   design: it explains itself on hover (tooltip) and in workspace settings. */
+.ws-tile .ws-dup-dot {
+  position: absolute; top: 4px; left: 4px;
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 6px var(--accent-line);
+  pointer-events: none;
+}
+
 /* drag-to-reorder affordances */
 .ws-tile.dragging { opacity: 0.55; transform: scale(0.94); }
 .ws-tile.drop-hint { outline: 2px dashed var(--accent); outline-offset: 3px; }

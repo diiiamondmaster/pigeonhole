@@ -603,6 +603,34 @@ function usedExits() {
   return out;
 }
 
+// duplicate-exit census: every proxy-enabled workspace grouped by its exit
+// address (scheme + host:port). The pool normally hands out one exit per
+// workspace, but pick() shares an exit as a last resort when the pool runs
+// dry, and custom configs can point two workspaces at the same proxy. Either
+// way those workspaces share one public IP - which is exactly what identity
+// separation is supposed to prevent, so the UI warns (nothing is auto-changed:
+// the user may have a reason, and rotating on their behalf could break logins).
+function exitDupes() {
+  const store = hook.store;
+  if (!store) return [];
+  const groups = new Map();
+  for (const w of store.state.workspaces) {
+    if (!w.proxy || !w.proxy.enabled || !w.proxy.host || !w.proxy.port) continue;
+    const k = `${w.proxy.scheme}://${w.proxy.host}:${w.proxy.port}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push({
+      wsId: w.id, num: w.num, name: w.name || `Workspace ${w.num}`,
+      mode: w.proxy.mode === 'auto' ? 'auto' : 'custom',
+      source: w.proxy.source || null, country: w.proxy.country || ''
+    });
+  }
+  const out = [];
+  for (const [exit, members] of groups) {
+    if (members.length > 1) out.push({ exit, members });
+  }
+  return out;
+}
+
 // the assignable pool for a region preference:
 //   'any'  -> everything, score-ranked (proximity is already in the score)
 //   'near' -> same-region exits when at least 2 exist, else everything
@@ -1034,4 +1062,4 @@ async function migrate() {
   return n;
 }
 
-module.exports = { init, bind, refresh, status, assign, rotate, heal, bulk, regions, migrate, notePage, sweep, sweepNow: sweep, _st: st, onNetworkChurn };
+module.exports = { init, bind, refresh, status, assign, rotate, heal, bulk, regions, migrate, notePage, sweep, sweepNow: sweep, exitDupes, _st: st, onNetworkChurn };
