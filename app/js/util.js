@@ -93,7 +93,7 @@ export function fmtDate(ts) {
 }
 
 export function strength(pw) {
-  if (!pw) return { score: 0, label: 'Empty', cls: '' };
+  if (!pw) return { score: 0, label: 'Empty', cls: '', pct: 0 };
   let score = 0;
   if (pw.length >= 8) score++;
   if (pw.length >= 12) score++;
@@ -102,7 +102,6 @@ export function strength(pw) {
   if (/\d/.test(pw)) score++;
   if (/[^A-Za-z0-9]/.test(pw)) score++;
   if (/(.)\1{2,}/.test(pw)) score--;
-  const map = [[0, 1, 'Very weak', ''], [2, 'Weak', ''], [3, 4, 'Fair', 'mid'], [5, 6, 'Strong', 'good'], [7, 8, 'Excellent', 'good']];
   if (score <= 1) return { score, label: 'Very weak', cls: '', pct: 12 };
   if (score <= 2) return { score, label: 'Weak', cls: '', pct: 28 };
   if (score <= 4) return { score, label: 'Fair', cls: 'mid', pct: 55 };
