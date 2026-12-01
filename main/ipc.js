@@ -320,9 +320,15 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
   ipcMain.handle('ph:ext-set-config', (_e, cfg) => {
     if (!cfg || typeof cfg !== 'object') throw bad('bad config');
     // per-site override keys must be real origins - anything else would land
-    // in the settings object as an arbitrary key
+    // in the settings object as an arbitrary key. Reject loudly instead of
+    // silently dropping the rule (the user would believe it saved).
     if (cfg.site && typeof cfg.site === 'object') {
-      if (cfg.site.origin && !/^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(String(cfg.site.origin))) delete cfg.site;
+      const raw = String(cfg.site.origin || '');
+      let origin;
+      try { origin = new URL(raw).origin; }
+      catch { throw bad(`bad site origin: ${raw.slice(0, 80)}`); }
+      if (!/^https?:/i.test(origin)) throw bad(`bad site origin: ${raw.slice(0, 80)}`);
+      cfg.site.origin = origin;   // normalize: strips path/query, punycodes the host
     }
     const ok = extensions.setConfig(cfg);
     if (!ok) throw bad('bad adshield config');
