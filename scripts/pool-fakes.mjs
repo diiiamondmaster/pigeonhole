@@ -144,7 +144,9 @@ function httpFake({ port, delay, creds, ip, authDelay = 0 }) {
       preq.on('error', () => { try { httpReply(res, 502, {}, 'upstream error'); } catch { } });
     }, delay);
   });
-  return { server, log, port };
+  server.on('connection', c => { conns.add(c); c.on('close', () => conns.delete(c)); });
+  const kill = () => { conns.forEach(c => { try { c.destroy(); } catch { } }); try { server.close(); } catch { } };
+  return { server, log, port, kill };
 }
 
 // ---- infrastructure ----
@@ -156,15 +158,31 @@ export async function startPoolFakes(opts = {}) {
   const closeable = [];
   const listen = (srv, port) => new Promise(r => srv.listen(port, '127.0.0.1', () => r()));
 
+  // per-name configs so a killed fake can be rebuilt on the same port
+  const cfgByName = {};   // name -> { kind, port, ...cfg }
+  const holder = (kind) => kind === 'socks' ? socks : https_;
+  async function buildAndListen(name) {
+    const cfg = cfgByName[name];
+    const impl = cfg.kind === 'socks' ? socksFake(cfg) : httpFake(cfg);
+    await listen(impl.server, cfg.port);
+    closeable.push(impl.server);
+    if (extras[name]) extras[name] = impl;
+    else holder(cfg.kind)[name] = impl;
+    return impl;
+  }
+
   for (const f of fakes) {
-    const cfg = { ...f, delay: delays[f.name] != null ? delays[f.name] : f.delay };
+    const cfg = { kind: f.kind, port: f.port, ...f, delay: delays[f.name] != null ? delays[f.name] : f.delay };
+    cfgByName[f.name] = cfg;
     const impl = f.kind === 'socks' ? socksFake(cfg) : httpFake(cfg);
     await listen(impl.server, f.port);
     closeable.push(impl.server);
     if (f.kind === 'socks') socks[f.name] = impl; else https_[f.name] = impl;
   }
   for (const f of extraFakes) {
-    const impl = socksFake(f);      // extras are always SOCKS with a filter
+    const cfg = { kind: 'socks', port: f.port, ...f };
+    cfgByName[f.name] = cfg;
+    const impl = socksFake(cfg);      // extras are always SOCKS with a filter
     await listen(impl.server, f.port);
     closeable.push(impl.server);
     extras[f.name] = impl;
@@ -236,20 +254,36 @@ export async function startPoolFakes(opts = {}) {
     { url: `http://127.0.0.1:${SRC_PORT}/plain.txt`, protocol: 'http' }
   ]);
 
+  const findFake = (name) => name === 'nl' ? socks.nl : name === 'de' ? socks.de : name === 'pl' ? https_.pl
+    : name === 'us' ? https_.us : extras[name];
+
   return {
     ports: { check: CHECK_PORT, site: SITE_PORT, src: SRC_PORT, trace: TRACE_PORT },
-    logs: {
-      nl: socks.nl.log, de: socks.de.log, pl: https_.pl.log, us: https_.us.log,
-      ...Object.fromEntries(Object.entries(extras).map(([k, v]) => [k, v.log]))
+    get logs() {
+      return {
+        nl: socks.nl.log, de: socks.de.log, pl: https_.pl.log, us: https_.us.log,
+        ...Object.fromEntries(Object.entries(extras).map(([k, v]) => [k, v.log]))
+      };
     },
-    servers: {
-      nl: socks.nl.server, de: socks.de.server, pl: https_.pl.server, us: https_.us.server,
-      ...Object.fromEntries(Object.entries(extras).map(([k, v]) => [k, v.server]))
+    get servers() {
+      return {
+        nl: socks.nl.server, de: socks.de.server, pl: https_.pl.server, us: https_.us.server,
+        ...Object.fromEntries(Object.entries(extras).map(([k, v]) => [k, v.server]))
+      };
     },
     kill: (name) => {
-      const f = name === 'nl' ? socks.nl : name === 'de' ? socks.de : name === 'pl' ? https_.pl
-        : name === 'us' ? https_.us : extras[name];
+      const f = findFake(name);
       if (f) f.kill();
+    },
+    // rebuild a killed fake on the same port (fresh impl, fresh log) - lets
+    // a test kill every exit, watch the red "healing" state, then revive the
+    // pool and watch the dots go green again
+    restart: async (name) => {
+      const old = findFake(name);
+      if (old) { try { old.kill(); } catch { } }
+      if (!cfgByName[name]) return false;
+      await buildAndListen(name);
+      return true;
     },
     sourcesEnv,
     getCount: () => countHits,
