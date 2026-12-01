@@ -60,16 +60,32 @@ function tryUnlock(pin) {
 }
 function isLocked() { return { locked: locked && hasPin(), hasPin: hasPin(), idleMinutes: cfg().idle || 0, lockOnMinimize: !!cfg().lockOnMinimize }; }
 
-// idle auto-lock: the renderer reports activity ticks; the timer lives here
+// idle auto-lock: the renderer reports activity ticks (its own inputs), the
+// guest pages' key presses feed noteActivity from main, and - the load-bearing
+// signal - the OS-wide idle clock decides. Without the OS clock the app locked
+// itself while you were reading or watching inside a workspace page: focus
+// lives in the webview, the chrome renderer sees no events, and "idle" was a
+// lie. getSystemIdleTime covers input ANYWHERE, which is what a lock should mean.
 let lastActivity = Date.now();
 let idleTimer = null;
 function noteActivity() { lastActivity = Date.now(); }
 function startIdleWatch() {
+  let powerMonitor = null;
+  try { ({ powerMonitor } = require('electron')); } catch { }
   if (idleTimer) clearInterval(idleTimer);
   idleTimer = setInterval(() => {
     const mins = Number(cfg().idle) || 0;
     if (!mins || locked || !hasPin()) return;
-    if (Date.now() - lastActivity > mins * 60 * 1000) lock();
+    const limitMs = mins * 60 * 1000;
+    let idleMs = Infinity;
+    try {
+      const idleSec = powerMonitor?.getSystemIdleTime?.();
+      if (Number.isFinite(idleSec)) idleMs = idleSec * 1000;
+    } catch { }
+    // no OS idle clock (headless / exotic platform): fall back to the
+    // renderer + guest activity ticks
+    if (!Number.isFinite(idleMs)) idleMs = Date.now() - lastActivity;
+    if (idleMs > limitMs) lock();
   }, 15 * 1000);
 }
 

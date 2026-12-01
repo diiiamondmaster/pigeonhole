@@ -19,7 +19,7 @@ const backups = require('./backups');
 const { registerProtocol, attachProtocolToSession } = require('./protocol');
 const { createUpdater } = require('./updater');
 const extensions = require('./extensions');
-const { registerProxyAuthHandler, applyAllProxies } = require('./proxy');
+const { registerProxyAuthHandler, applyAllProxies, wsIdOfWebContents } = require('./proxy');
 const pool = require('./proxypool');
 const sync = require('./sync');
 const lansync = require('./lansync');
@@ -82,13 +82,18 @@ app.on('web-contents-created', (_ev, wc) => {
   if (!isGuestOf(wc)) return;
 
   // partitions created implicitly by <webview> tags need the internal
-  // protocol + download handling + extension wiring attached as well
+  // protocol + download handling + extension wiring attached as well.
+  // NOTE: session.partition does not exist in Electron (it was always
+  // undefined - the old check silently matched nothing); identify the
+  // workspace by session-object identity instead.
   try {
-    const ses = wc.session;
-    if (ses.partition && ses.partition.startsWith('persist:ws-')) {
+    const wsId = wsIdOfWebContents(wc);
+    if (wsId) {
+      const ses = wc.session;
       attachProtocolToSession(ses);
       attachDownloadHandlers(ses);
       extensions.applyToSession(ses);
+      try { traffic.hook(wsId); } catch { }
     }
   } catch { }
 
@@ -102,9 +107,13 @@ app.on('web-contents-created', (_ev, wc) => {
     return { action: 'deny' };
   });
 
-  // keyboard shortcuts while focus is inside a page
+  // keyboard shortcuts while focus is inside a page. This also doubles as
+  // the idle-lock activity feed for guest pages: the chrome renderer sees no
+  // events while focus is inside a webview, so without this the app locked
+  // itself while you were actively typing inside a workspace page.
   wc.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
+    try { applock.noteActivity(); } catch { }
     const act = mapShortcut(input);
     if (act && mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('ph-event', { type: 'shortcut', payload: act });
@@ -258,47 +267,75 @@ app.whenReady().then(async () => {
   if (!process.env.PH_NO_TRAFFIC) traffic.attach(sessionForPartition, store);
 
   // beta.8 Tailscale fix: watch the interface list. A VPN/Tailscale adapter
-  // appearing (or vanishing) mid-session makes Chromium sessions keep
-  // trying stale proxy routes - every workspace exit starts failing and
-  // the pool's fail-streaks cascade into swap thrash. On ANY change:
-  // re-apply every workspace proxy (resets the per-session resolution) and
-  // put the pool in a churn window (no swaps, streaks forgiven, re-verify
-  // once settled).
+  // appearing (or vanishing) mid-session leaves every workspace session with
+  // sockets hung through routes that no longer exist - every workspace exit
+  // starts failing and the pool's fail-streaks cascade into swap thrash.
+  // On ANY change, WITHOUT reloading a single page:
+  //   - close every session's cached connections (new requests re-dial
+  //     through the current routing table - that is the whole stale-route fix)
+  //   - re-apply proxies under the no-op guard (only real config changes touch
+  //     their session)
+  //   - put the pool in a churn window (no swaps, streaks forgiven, re-verify
+  //     once settled)
   netwatch.start();
   netwatch.onChange(async (diff) => {
     const added = (diff.added || []).map(x => x.split('|')[0]);
     const removed = (diff.removed || []).map(x => x.split('|')[0]);
     console.log('[netwatch] interfaces changed:', { added, removed });
-    // re-apply is a NO-OP for sessions whose rules did not change (see
-    // proxy.js): stale routes still get reset after a VPN flap because the
-    // interface change is exactly when Chromium's resolution goes stale,
-    // but unchanged configs never reload a live page again.
-    try { await applyAllProxies(sessionForPartition, { force: true }); } catch (e) { console.error('[netwatch] proxy re-apply failed:', e.message); }
+    try { await applyAllProxies(sessionForPartition); } catch (e) { console.error('[netwatch] proxy re-apply failed:', e.message); }
+    try {
+      for (const w of store.state.workspaces) {
+        const ses = sessionForPartition('persist:' + w.id);
+        try { await ses.closeAllConnections?.(); } catch { }
+      }
+    } catch { }
     try { pool.onNetworkChurn(); } catch { }
     sendEvent('net-changed', { added, removed });
   });
 
-  // ---- sleep/wake recovery (beta.9) ----
-  // After the machine sleeps (lid closed) and wakes, Chromium sessions keep
-  // proxy connections that died while the machine was asleep: every
-  // workspace "thinks" it should work but nothing loads. On resume:
-  //   1. force-reset every session's proxy route (the old sockets are gone)
-  //   2. churn window: probe-based swaps paused, fail streaks forgiven
-  //   3. re-verify assigned exits; dead ones rotate with reload:false
-  //   4. pages that failed while asleep are reloaded by the sweep's
-  //      rotation - pages that still work are never touched
+  // ---- sleep/wake recovery (beta.9, tuned in beta.5) ----
+  // After the machine sleeps, the socket pool every workspace session built
+  // up is dead weight: connections through the old routes hang or fail. The
+  // recovery is surgical and NEVER reloads a page:
+  //   1. re-apply workspace proxies with the no-op guard (only a config that
+  //      really changed touches its session)
+  //   2. close every session's cached connections - new requests re-dial
+  //      through the CURRENT routing table (this is what actually fixes the
+  //      stale-route problem; setProxy alone is not needed for it)
+  //   3. churn window: probe-based swaps paused, fail streaks forgiven
+  //   4. one sweep re-verifies assigned exits; dead ones rotate with
+  //      reload:false and tabs parked on error pages retry themselves
+  // 'unlock-screen' alone is NOT a wake: locking the screen (a coffee break)
+  // does not touch the network, and treating every unlock as one ran the full
+  // recovery (and a force re-apply) on every Win+L. Only a suspend that has
+  // not been recovered from upgrades an unlock to a wake, and a recovery
+  // already run inside the last 30s is a no-op (resume + unlock double-fire).
+  let sleptSinceRecover = false;
+  let lastRecoverAt = 0;
   const wakeRecover = async (why) => {
+    const t = Date.now();
+    if (t - lastRecoverAt < 30 * 1000) return;
+    lastRecoverAt = t;
+    sleptSinceRecover = false;
     console.log('[wake] network recovery after', why);
-    try { await applyAllProxies(sessionForPartition, { force: true }); } catch (e) { console.error('[wake] proxy reset failed:', e.message); }
+    try { await applyAllProxies(sessionForPartition); } catch (e) { console.error('[wake] proxy re-apply failed:', e.message); }
+    try {
+      for (const w of store.state.workspaces) {
+        const ses = sessionForPartition('persist:' + w.id);
+        try { await ses.closeAllConnections?.(); } catch { }
+      }
+    } catch { }
     try { pool.onNetworkChurn(); } catch { }
     try { pool.sweepNow(); } catch { }
     sendEvent('woke-up', { why });
   };
   try {
     const { powerMonitor } = require('electron');
+    powerMonitor.on('suspend', () => { sleptSinceRecover = true; });
     powerMonitor.on('resume', () => wakeRecover('resume'));
-    powerMonitor.on('unlock-screen', () => wakeRecover('unlock-screen'));
-    // a long lock often follows a lid-close: treat unlock as a wake too
+    // a machine that slept while locked: resume fired while the screen was
+    // still locked - recover on unlock too, but ONLY after a real suspend
+    powerMonitor.on('unlock-screen', () => { if (sleptSinceRecover) wakeRecover('unlock-screen'); });
   } catch (e) { console.error('[wake] powerMonitor unavailable:', e.message); }
 
   // free proxy pool: load the cached verified exits and warm/refresh as needed
