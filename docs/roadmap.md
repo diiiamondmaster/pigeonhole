@@ -1,18 +1,20 @@
 # Roadmap
 
-## v1.1 - per-workspace proxy routing + extensions
+## Shipped in the 1.2 line (beta channel)
 
-**In the 1.1.0-beta.1 pre-release (beta channel):**
+- per-workspace SOCKS5/HTTP proxy routing, hardened through the 1.2.0
+  betas: dead exits heal the failed page automatically, rotation is
+  probe-gated, and recovery never touches live pages
+- the exit-IP connection test is shipped: **Test exit IP** in the proxy
+  menus proves what each workspace actually got
+- the built-in extension system with Spell Check, Tracker Shield, Video
+  Speed and Ad Shield (levels + per-site pause); History Guard retired
+- security hardening (1.2.0-beta.6): WebRTC leak closed, site-capability
+  prompts, LAN-sync rate limits, app-lock throttling, updater helper
+  randomization
 
-- per-workspace SOCKS5/HTTP proxy routing with optional credentials (stored
-  encrypted alongside the vault) and a bypass list
-- the built-in extension system (Settings → Extensions) with three
-  individually manageable extensions: Spell Check, Tracker Shield, History
-  Guard
+**Still planned for the 1.2 line:**
 
-**Still planned for the v1.1 line:**
-
-- a connection test that shows the exit IP per workspace
 - a duplicate-IP warning when two workspaces share an exit address
 - status dots on the sidebar tiles
 
