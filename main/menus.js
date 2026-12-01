@@ -111,8 +111,9 @@ function buildGuestMenu(win, wc, params) {
     win.webContents.send('ph-event', { type: 'shortcut', payload: { action, ...extra } });
   };
   const openTab = (url) => {
-    const partition = wc.session ? (wc.session.partition || '') : '';
-    const wsId = partition.startsWith('persist:ws-') ? partition.slice('persist:'.length) : null;
+    // session.partition does not exist in Electron; find the owning
+    // workspace by session identity instead
+    const wsId = (() => { try { return require('./proxy').wsIdOfWebContents(wc); } catch { return null; } })();
     win.webContents.send('ph-event', { type: 'open-tab', payload: { wsId, url } });
   };
 

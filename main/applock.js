@@ -10,6 +10,11 @@ const crypto = require('crypto');
 let store = null;
 let send = () => { };
 let locked = false;
+// brute-force backoff: every wrong PIN doubles the wait before the next try
+// is even looked at (1s, 2s, 4s ... capped at 30s). A human typing their own
+// PIN never notices; a 4-digit brute force goes from minutes to months.
+let failStreak = 0;
+let lockoutUntil = 0;
 
 const cfg = () => store.state.settings.appLock || (store.state.settings.appLock = {});
 const hashPin = (pin, salt) => crypto.scryptSync(String(pin), salt, 32, { N: 16384, r: 8, p: 1, maxmem: 128 * 1024 * 1024 });
@@ -45,6 +50,8 @@ function lock() {
 }
 function tryUnlock(pin) {
   if (!locked) return { ok: true, alreadyUnlocked: true };
+  const now = Date.now();
+  if (now < lockoutUntil) return { ok: false, wait: Math.ceil((lockoutUntil - now) / 1000) };
   const c = cfg();
   try {
     const salt = Buffer.from(c.salt, 'base64');
@@ -52,10 +59,13 @@ function tryUnlock(pin) {
     const got = hashPin(pin, salt);
     if (want.length === got.length && crypto.timingSafeEqual(want, got)) {
       locked = false;
+      failStreak = 0; lockoutUntil = 0;
       send('lock-state', { locked: false });
       return { ok: true };
     }
   } catch { }
+  failStreak = Math.min(failStreak + 1, 10);
+  lockoutUntil = now + Math.min(30000, 1000 * (2 ** (failStreak - 1)));
   return { ok: false };
 }
 function isLocked() { return { locked: locked && hasPin(), hasPin: hasPin(), idleMinutes: cfg().idle || 0, lockOnMinimize: !!cfg().lockOnMinimize }; }

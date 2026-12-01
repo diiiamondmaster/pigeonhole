@@ -443,7 +443,11 @@ function wireSocket(sock) {
 function startServer() {
   stopServer();
   let port = Number(cfg().port) || DEFAULT_PORT;
-  server = net.createServer((sock) => wireSocket(sock));
+  server = net.createServer((sock) => {
+    const addr = (sock.remoteAddress || '').replace(/^::ffff:/, '');
+    if (addr && !connAllowed(addr)) { try { sock.destroy(); } catch { } return; }
+    wireSocket(sock);
+  });
   server.on('error', (e) => {
     console.error('[lansync] server error:', e.message);
     cfg().lastError = String(e.message || e);
@@ -518,6 +522,15 @@ function startDiscovery() {
     udp = dgram.createSocket({ type: 'udp4', reuseAddr: true });
     udp.on('error', (e) => { console.error('[lansync] udp error:', e.message); });
     udp.on('message', (msg, rinfo) => {
+      // CPU guard: every beacon that opens under a secret costs a scrypt
+      // derivation. Spamming the multicast group from one address must not
+      // buy unlimited derivation - one unseal attempt per address per second,
+      // oversize datagrams dropped outright.
+      const tNow = Date.now();
+      if (!msg || msg.length > 4096) return;
+      const lastTry = udpRate.get(rinfo.address) || 0;
+      if (tNow - lastTry < 1000) return;
+      udpRate.set(rinfo.address, tNow);
       try {
         // try every secret we know (our own + linked devices'): beacons
         // from a device we have not linked yet arrive under THEIR secret
@@ -584,6 +597,21 @@ function noteSeen(id, name, addr, via) {
 // only in that window. Otherwise the 3s sweep serialized the whole device
 // list over IPC forever, even with sync enabled and the panel closed.
 let lastStatusPullAt = 0;
+// connection-rate guard: the server is reachable by anyone on the network;
+// reconnect floods from one address (every connection costs a scrypt on the
+// first bad frame) get temporarily refused instead of derived against
+const udpRate = new Map();       // address -> last beacon-unseal attempt
+const connRate = new Map();      // address -> { n, t, until }
+function connAllowed(addr) {
+  const t = Date.now();
+  const r = connRate.get(addr) || { n: 0, t, until: 0 };
+  if (r.until > t) return false;
+  if (t - r.t > 10000) { r.n = 0; r.t = t; }
+  r.n++;
+  if (r.n > 10) { r.until = t + 60000; connRate.set(addr, r); return false; }
+  connRate.set(addr, r);
+  return true;
+}
 function noteStatusPull() { lastStatusPullAt = Date.now(); }
 function pushStatus() {
   if (Date.now() - lastStatusPullAt > 30000) return;

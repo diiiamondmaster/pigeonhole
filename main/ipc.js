@@ -319,6 +319,11 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
   // Ad Shield config: level presets + per-site overrides
   ipcMain.handle('ph:ext-set-config', (_e, cfg) => {
     if (!cfg || typeof cfg !== 'object') throw bad('bad config');
+    // per-site override keys must be real origins - anything else would land
+    // in the settings object as an arbitrary key
+    if (cfg.site && typeof cfg.site === 'object') {
+      if (cfg.site.origin && !/^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(String(cfg.site.origin))) delete cfg.site;
+    }
     const ok = extensions.setConfig(cfg);
     if (!ok) throw bad('bad adshield config');
     return extensions.getConfig();

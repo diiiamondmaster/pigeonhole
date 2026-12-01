@@ -12,6 +12,7 @@
 // exit, unzips the new build over the program folder and relaunches it.
 const { app, net } = require('electron');
 const fs = require('fs');
+const crypto = require('crypto');
 const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
@@ -112,8 +113,11 @@ function createUpdater(send, hooks = {}) {
 
   // ---- detached helper: waits for exit, unzips over the program folder ----
   function spawnHelper(appDir, zip, relaunch, pid) {
-    const scriptPath = path.join(os.tmpdir(), 'pigeonhole-update.cmd');
-    const log = path.join(os.tmpdir(), 'pigeonhole-update.log');
+    // unpredictable names + exclusive create: a predictable helper path in
+    // the shared temp dir is a code-exec vector on multi-user machines
+    const uniq = crypto.randomBytes(6).toString('hex');
+    const scriptPath = path.join(os.tmpdir(), `pigeonhole-update-${uniq}.cmd`);
+    const log = path.join(os.tmpdir(), `pigeonhole-update-${uniq}.log`);
     const exe = path.join(appDir, 'Pigeonhole.exe');
     const ps =
       `$p=${pid}; $log='${psq(log)}'; $zip='${psq(zip)}'; $dir='${psq(appDir)}'; ` +

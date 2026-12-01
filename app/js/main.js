@@ -228,6 +228,21 @@ function handleEvent({ type, payload }) {
   if (type === 'open-tab') {
     const wsId = payload.wsId && S.ws(payload.wsId) ? payload.wsId : S.getActiveWsId();
     Tabs.openInWorkspace(wsId, payload.url, { focus: true });
+  } else if (type === 'permission-request') {
+    // a page wants a capability (camera, location, notifications, ...):
+    // one prompt, three answers - "Always" is remembered for the site
+    const pretty = { media: 'camera / microphone', audio: 'microphone', video: 'camera', geolocation: 'your location', notifications: 'notifications', 'clipboard-read': 'clipboard reading', 'display-capture': 'screen sharing' };
+    const kinds = (payload.kinds || []).map(k => pretty[k] || k).join(', ');
+    toast({
+      title: `${payload.origin} wants ${kinds}`,
+      sub: payload.wsId && S.ws(payload.wsId) ? `Workspace ${S.ws(payload.wsId).num} - nothing is granted until you allow it` : 'Nothing is granted until you allow it',
+      ic: 'shield', type: 'info', timeout: 45000,
+      actions: [
+        { label: 'Block', onClick: () => { try { PH().permissions.decide(payload.id, false, true); } catch { } } },
+        { label: 'Always', primary: true, onClick: () => { try { PH().permissions.decide(payload.id, true, true); } catch { } } },
+        { label: 'Allow', onClick: () => { try { PH().permissions.decide(payload.id, true, false); } catch { } } }
+      ]
+    });
   } else if (type === 'shortcut') {
     runAction(payload.action, payload);
   } else if (type === 'download') {

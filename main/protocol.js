@@ -9,6 +9,7 @@ const fs = require('fs');
 
 let store = null;
 let ntpCache = null;
+let errCache = null;
 
 function readTemplate(rel) {
   return fs.readFileSync(path.join(__dirname, '..', 'app', rel), 'utf8');
@@ -49,7 +50,8 @@ function makeHandler(scope) {
       }
 
       if (host === 'error') {
-        const html = readTemplate(path.join('error', 'error.html'));
+        if (!errCache) errCache = readTemplate(path.join('error', 'error.html'));
+        const html = errCache;
         return new Response(html, { headers: {
           'content-type': 'text/html; charset=utf-8',
           'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"

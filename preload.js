@@ -43,6 +43,9 @@ contextBridge.exposeInMainWorld('pigeonhole', {
   traffic: {
     get: () => invoke('ph:traffic-get')
   },
+  permissions: {
+    decide: (id, allow, always) => invoke('ph:permission-decide', id, allow, always)
+  },
   pool: {
     status: () => invoke('ph:pool-status'),
     refresh: () => invoke('ph:pool-refresh'),

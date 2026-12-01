@@ -11,6 +11,12 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'pigeonhole', privileges: { standard: true, secure: true, supportFetchAPI: false, corsEnabled: false } }
 ]);
 
+// WebRTC must never leak the real network identity: with a proxy exit, the
+// non-proxied UDP candidate paths broadcast the machine's actual addresses
+// (the classic WebRTC IP leak). Force WebRTC through the same proxy route the
+// pages use - calls keep working, the direct-UDP shortcut is gone.
+app.commandLine.appendSwitch('webrtc-ip-handling-policy', 'disable_non_proxied_udp');
+
 const { store } = require('./store');
 const { registerIpc } = require('./ipc');
 const { buildAppMenu, buildGuestMenu } = require('./menus');
@@ -26,6 +32,7 @@ const lansync = require('./lansync');
 const netwatch = require('./netwatch');
 const applock = require('./applock');
 const traffic = require('./traffic');
+const permissions = require('./permissions');
 const IS_DEV = !!process.env.PH_DEV || !!process.argv.includes('--dev');
 // test hatch (E2E only): software rendering without the GPU process - two
 // concurrent app instances (the LAN sync suite) exhaust the sandbox's GPU
@@ -74,7 +81,9 @@ function sessionForPartition(partition) {
   const ses = session.fromPartition(partition);
   attachProtocolToSession(ses);
   attachDownloadHandlers(ses);
-  extensions.applyToSession(ses);   // built-in extension wiring (spell check, tracker shield)
+  const wsId = partition.startsWith('persist:ws-') ? partition.slice('persist:'.length) : null;
+  extensions.applyToSession(ses, wsId);   // built-in extension wiring (spell check, tracker shield)
+  try { permissions.attach(ses); } catch { }
   return ses;
 }
 
@@ -92,7 +101,8 @@ app.on('web-contents-created', (_ev, wc) => {
       const ses = wc.session;
       attachProtocolToSession(ses);
       attachDownloadHandlers(ses);
-      extensions.applyToSession(ses);
+      extensions.applyToSession(ses, wsId);
+      try { permissions.attach(ses); } catch { }
       try { traffic.hook(wsId); } catch { }
     }
   } catch { }
@@ -100,8 +110,10 @@ app.on('web-contents-created', (_ev, wc) => {
   // window.open / target=_blank  ->  a new tab in the same workspace
   wc.setWindowOpenHandler(({ url }) => {
     if (/^https?:/i.test(url || '') && mainWindow && !mainWindow.isDestroyed()) {
-      const partition = wc.session ? (wc.session.partition || '') : '';
-      const wsId = partition.startsWith('persist:ws-') ? partition.slice('persist:'.length) : null;
+      // session.partition does not exist in Electron - wsIdOfWebContents is
+      // the working way to find the owning workspace (a background workspace's
+      // _blank link used to open in whatever workspace was ACTIVE)
+      const wsId = wsIdOfWebContents(wc);
       mainWindow.webContents.send('ph-event', { type: 'open-tab', payload: { wsId, url } });
     }
     return { action: 'deny' };
@@ -243,6 +255,7 @@ app.whenReady().then(async () => {
 
   registerProtocol(store);
   registerIpc(() => mainWindow, sessionForPartition, store, updater);
+  permissions.init(store, sendEvent);
   initDownloads(() => mainWindow);
   // mail backup capture + the boot-time legacy scan of the Downloads folder
   backups.init((type, payload) => {

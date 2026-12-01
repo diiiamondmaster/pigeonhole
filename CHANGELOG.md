@@ -1,5 +1,67 @@
 # Changelog
 
+## 1.2.0-beta.6 - 2026-12-01 (beta channel)
+
+**The hardening release: same experience, smaller attack surface, less
+background hum.** A full audit pass over security and performance with a
+strict rule - nothing a user can see may regress. Every fix below either
+closes a concrete vulnerability, removes background waste, or repairs a
+feature that was silently broken.
+
+### Security
+
+- **WebRTC can no longer leak your real IP through a proxy exit.** The
+  classic WebRTC leak (non-proxied UDP candidates broadcasting the
+  machine's actual addresses while pages ride a proxy) is closed: WebRTC
+  traffic follows the same route the pages use. Calls keep working; the
+  direct-UDP shortcut is gone.
+- **Site capabilities now prompt - nothing is silently granted.** Camera,
+  microphone, location, notifications, clipboard reading, screen sharing
+  and friends each get a single prompt with *Allow / Always / Block*, the
+  decision remembered per site. Harmless capabilities (fullscreen, pointer
+  lock, DRM) pass silently; hardware access no web page needs (Bluetooth,
+  USB, serial, HID, MIDI, font enumeration, file-system, window
+  management, idle detection) is denied outright. A stock Chromium
+  auto-grants a long tail of these - Pigeonhole now fails closed by
+  default, which is the whole point of an isolation browser.
+- **LAN sync cannot be used as a CPU drainer.** Every sealed frame costs a
+  scrypt derivation, and an attacker on the network could buy unlimited
+  derivations by spamming discovery beacons or reconnecting to the TCP
+  port. Beacons are now rate-limited per source address, oversize
+  datagrams are dropped unread, and reconnect floods are refused for a
+  minute after ten connections in ten seconds. Real devices beacon every
+  few seconds and never notice.
+- **The app lock throttles brute force.** Each wrong PIN doubles the wait
+  before the next attempt is even evaluated (1 s up to 30 s). A correct
+  PIN always works immediately; a 4-digit brute force goes from minutes
+  to months.
+- **The updater helper can no longer be pre-planted.** The detached
+  PowerShell helper no longer lives at a predictable path in the shared
+  temp directory (a code-execution vector on multi-user machines); each
+  run uses a random exclusive file.
+
+### Fixed (silent breakage from the audit)
+
+- **`target=_blank` from a background workspace opened in the wrong
+  workspace.** Three code paths read a `session.partition` property that
+  does not exist in Electron - it has been `undefined` forever, silently.
+  Window-opens now land in the workspace that spawned them, right-click
+  "open in new tab" targets the right workspace, and per-workspace
+  blocked-ad counters finally count per workspace.
+- Ad Shield per-site override keys are validated as origins.
+
+### Performance
+
+- **The internal error page is no longer re-read from disk on every
+  failure** - it is cached like the new-tab page.
+- An idle Pigeonhole with pages open does essentially nothing: form
+  detection bursts after page events then goes quiet, sync status pushes
+  only reach an open panel, and the idle, wake and sweep timers are all
+  event-driven or slow-cadence. No polling storms, no periodic IPC, no
+  disk churn - viable on old office hardware.
+
+# Changelog
+
 ## 1.2.0-beta.5 - 2026-12-01 (beta channel)
 
 **The "why do I have to keep hitting reload" release.** Free-pool exits die
