@@ -74,7 +74,8 @@ contextBridge.exposeInMainWorld('pigeonhole', {
     addAccount: (wsId, acct) => invoke('ph:vault-add-account', wsId, acct),
     removeAccount: (wsId, origin, email) => invoke('ph:vault-remove-account', wsId, origin, email),
     secret: (wsId, which, ref) => invoke('ph:vault-secret', wsId, which, ref),
-    exportVault: (wsId) => invoke('ph:vault-export', wsId)
+    exportVault: (wsId) => invoke('ph:vault-export', wsId),
+    importVault: (payload) => invoke('ph:vault-import', payload)
   },
   ui: { set: (patch) => invoke('ph:ui-set', patch) },
   updates: {

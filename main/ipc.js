@@ -470,6 +470,72 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     return { ok: true, filePath };
   });
 
+  // vault import: the counterpart to ph:vault-export. Reads a vault-export
+  // JSON (via the file dialog, or directly when the caller hands the parsed
+  // object over - same trust level as the per-account channels) and merges
+  // it into matching workspaces BY NAME:
+  //   - identity: only fills an EMPTY identity - a live one is never
+  //     overwritten silently
+  //   - accounts: upserted per origin+email; entries without a password are
+  //     skipped so an empty string can never clobber a stored secret
+  //   - workspaces the file names but the store does not have are counted,
+  //     not guessed at
+  ipcMain.handle('ph:vault-import', async (_e, payload) => {
+    let data = null;
+    if (payload && typeof payload === 'object' && payload.data) {
+      data = payload.data;
+    } else {
+      const w = getWindow();
+      if (!w) return { ok: false };
+      const { canceled, filePaths } = await dialog.showOpenDialog(w, {
+        title: 'Import a vault export (JSON)',
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+        properties: ['openFile']
+      });
+      if (canceled || !filePaths || !filePaths[0]) return { ok: false };
+      try {
+        data = JSON.parse(fs.readFileSync(filePaths[0], 'utf8'));
+      } catch (e) {
+        return { ok: false, error: `Could not read the file as JSON (${String(e.message || e).slice(0, 80)})` };
+      }
+    }
+    if (!data || !Array.isArray(data.workspaces)) return { ok: false, error: 'Not a vault export - no workspace list found' };
+    const report = { matched: 0, unknownWorkspaces: 0, identitiesSet: 0, identitiesSkipped: 0, accountsAdded: 0, accountsUpdated: 0, accountsSkipped: 0 };
+    for (const exp of data.workspaces) {
+      const name = typeof exp?.name === 'string' ? exp.name : '';
+      const ws = name ? store.state.workspaces.find(x => x.name === name) : null;
+      if (!ws) { report.unknownWorkspaces++; continue; }
+      report.matched++;
+      const id = exp?.identity;
+      if (id && typeof id.email === 'string' && id.email.includes('@')) {
+        if (!ws.identity) {
+          store.setIdentity(ws.id, {
+            email: str(id.email, 200),
+            password: typeof id.password === 'string' ? id.password.slice(0, 256) : '',
+            displayName: str(id.displayName, 80),
+            provider: str(id.provider, 60)
+          });
+          report.identitiesSet++;
+        } else {
+          report.identitiesSkipped++;
+        }
+      }
+      for (const a of Array.isArray(exp?.accounts) ? exp.accounts : []) {
+        if (!a || !isHttpUrl(a.origin) || typeof a.email !== 'string' || !a.email.trim()
+          || typeof a.password !== 'string' || !a.password) { report.accountsSkipped++; continue; }
+        const o = String(a.origin).replace(/\/+$/, '');
+        const existing = ws.accounts.find(x => x.origin === o && x.email === a.email);
+        store.upsertAccount(ws.id, {
+          origin: str(a.origin, 300), email: str(a.email, 200),
+          password: a.password.slice(0, 256), title: str(a.title, 120)
+        });
+        if (existing) report.accountsUpdated++; else report.accountsAdded++;
+      }
+    }
+    send('state-changed', { reason: 'vault-import' });
+    return { ok: true, report };
+  });
+
   // ---------- self-update ----------
   ipcMain.handle('ph:update-check', () => updater.check({ silent: true }));
   ipcMain.handle('ph:update-download', () => updater.download());

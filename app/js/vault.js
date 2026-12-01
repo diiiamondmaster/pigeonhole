@@ -71,6 +71,26 @@ export async function openVault(wsId) {
       el('div', { class: 'grow' },
         el('h2', { text: 'Vault' }),
         el('div', { class: 'sub', text: `Workspace ${w.num}` })),
+      el('button', { class: 'icon-btn sm', html: icon('download', 13), title: 'Import a vault export (JSON)', onclick: async () => {
+        const r = await PH().vault.importVault();
+        if (r?.ok) {
+          const rep = r.report || {};
+          const bits = [];
+          if (rep.identitiesSet) bits.push(`${rep.identitiesSet} identit${rep.identitiesSet === 1 ? 'y' : 'ies'}`);
+          const accts = (rep.accountsAdded || 0) + (rep.accountsUpdated || 0);
+          if (accts) bits.push(`${accts} login${accts === 1 ? '' : 's'}`);
+          const skipped = (rep.identitiesSkipped || 0) + (rep.accountsSkipped || 0) + (rep.unknownWorkspaces || 0);
+          import('./toasts.js').then(m => m.toast({
+            title: bits.length ? `Imported ${bits.join(' + ')}` : 'Nothing to import - everything was already there',
+            sub: `${rep.matched || 0} workspace${(rep.matched || 0) === 1 ? '' : 's'} matched by name${skipped ? ` \u00b7 ${skipped} skipped (existing identities/logins, password-less entries, unknown names)` : ''} \u00b7 identities are never overwritten`,
+            ic: 'check', type: 'success', timeout: 6500
+          }));
+          await S.refresh();
+          openVault(w.id);
+        } else if (r && r.error) {
+          import('./toasts.js').then(m => m.toast({ title: 'Import failed', sub: r.error, ic: 'warn', type: 'error', timeout: 6000 }));
+        }
+      } }),
       el('button', { class: 'icon-btn sm', html: icon('external', 13), title: 'Export this vault (plain text)', onclick: async () => { const r = await PH().vault.exportVault(w.id); if (r?.ok) toastMini('Vault exported'); } }),
       el('button', { class: 'icon-btn sm', html: icon('close', 15), title: 'Close', onclick: closeVault })),
     el('div', { class: 'panel-body' },
