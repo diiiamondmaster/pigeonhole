@@ -28,6 +28,9 @@ curl -sf -H "$AUTH" "$API/user" | python3 -c 'import json,sys;print("authenticat
 echo "== push beta branch + tag $TAG"
 GIT_AUTH="http.extraheader=Authorization: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
 git -C "$DIR" -c "$GIT_AUTH" push https://github.com/$OWNER/$REPO.git beta:beta
+# the tag must exist locally; create it on the current release commit if a
+# run forgot (lightweight, matching every previous beta tag)
+git -C "$DIR" rev-parse -q --verify "refs/tags/$TAG" >/dev/null || git -C "$DIR" tag "$TAG"
 git -C "$DIR" -c "$GIT_AUTH" push https://github.com/$OWNER/$REPO.git "refs/tags/$TAG:refs/tags/$TAG"
 
 echo "== remove the superseded beta release + tag (one beta stays live)"
