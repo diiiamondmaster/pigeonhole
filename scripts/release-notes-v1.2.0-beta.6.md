@@ -35,4 +35,4 @@ background hum.
   failure), and an idle Pigeonhole runs effectively silent - no polling
   storms, no periodic IPC. Built to sit unnoticed on old office hardware.
 
-Verified by the beta10 E2E suite (22 checks) plus the beta.9 suite.
+Verified by the beta10 E2E suite (22 checks) 

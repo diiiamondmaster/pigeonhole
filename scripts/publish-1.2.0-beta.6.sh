@@ -1,7 +1,7 @@
 #!/bin/bash
 # publish-1.2.0-beta.6.sh - publishes the beta branch as the new PRE-RELEASE.
 # Channel hygiene (same rules as every beta publish):
-#   - ONE beta release: v1.2.0-beta.6 replaces v1.2.0-beta.4 (deleted)
+#   - ONE beta release: v1.2.0-beta.6 replaces v1.2.0-beta.5 (deleted)
 #   - ONE stable release: v1.1.0 stays live, untouched, /releases/latest
 #     keeps pointing at it
 #   - the beta branch carries exactly this code
@@ -17,7 +17,7 @@ AUTH="Authorization: Bearer $GH_TOKEN"
 NOTES="$DIR/scripts/release-notes-v1.2.0-beta.6.md"
 ASSET="/home/z/my-project/download/Pigeonhole-1.2.0-beta.6-win-x64.zip"
 TAG="v1.2.0-beta.6"
-SUPERSEDED="v1.2.0-beta.4"
+SUPERSEDED="v1.2.0-beta.5"
 
 [ -f "$ASSET" ] || { echo "asset missing: $ASSET"; exit 1; }
 [ -f "$NOTES" ] || { echo "notes missing: $NOTES"; exit 1; }
