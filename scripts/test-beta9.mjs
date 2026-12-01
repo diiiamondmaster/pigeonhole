@@ -24,8 +24,9 @@ import fs from 'fs';
 import path from 'path';
 import { spawn } from 'child_process';
 import { chromium } from 'playwright';
+import { fileURLToPath } from 'url';
 
-const ROOT = '/home/z/my-project/work-pigeonhole';
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const APP_PORT = 8701;
 const SITE_PORT = 8702;
 const CDP_A = 9771, CDP_B = 9772;

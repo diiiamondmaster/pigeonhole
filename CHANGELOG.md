@@ -1,5 +1,78 @@
 # Changelog
 
+## 1.2.0-beta.5 - 2026-12-01 (beta channel)
+
+**The "why do I have to keep hitting reload" release.** Free-pool exits die
+without warning - that is their nature. Making YOU notice is not: every
+failure path in this beta heals itself, and every recovery path runs under
+your feet instead of under your pages. The new beta10 E2E suite proves it by
+killing exits under live pages and watching the pages come back on their own.
+
+- **A dead exit now heals the page that failed, not just the route.** When a
+  page fails through a pool exit - a timeout, a reset, a refused or
+  unresolvable connection, not just the explicit proxy errors - Pigeonhole
+  first runs a quick liveness probe on the exit itself: dead means rotate and
+  retry the exact page you were loading, automatically, with no error-page
+  flash; alive means the site is having a bad day, and you get the honest
+  error page immediately. Blindly rotating healthy exits for dead sites is
+  gone.
+- **Tabs parked on the error page retry themselves after a background swap.**
+  The supervisor still swaps dead exits without touching rendered pages -
+  and now the tab that already failed goes back to its real target through
+  the new exit on its own, instead of sitting on the error page until you
+  reloaded it by hand.
+- **The reload button always works, and relaunches never open on stale
+  errors.** A tab parked on the error page reloads its REAL target (the
+  error URL always carries it), and a relaunch restores such tabs to their
+  target page instead of booting straight into yesterday's error screen.
+- **Locking the screen no longer touches anything.** Screen unlock is not a
+  wake: the full network recovery now runs only after the machine actually
+  slept (on resume, or on the unlock that follows a real suspend) - once,
+  never twice in a row - and it heals by closing the stale connections so
+  new requests re-dial through the current routes. VPN/Tailscale flaps get
+  the same treatment. Rendered pages never reload for any of it.
+- **Duplicated workspaces with several tabs are actually usable.** A one-line
+  id bug made every cloned tab share a single id - and therefore a single
+  webview: tabs two and up showed the first tab's page and every navigation
+  fought over it. Each cloned tab now gets its own webview, verified end to
+  end.
+- **Sync FROM rebuilds the visible chrome.** After a full sync replaced the
+  store, the replaced workspaces' hidden containers kept running under the
+  sidebar forever. The chrome now reconciles to exactly the synced set.
+- **Workspaces adopted by a sync get working new-tab and error pages.** The
+  fallback that attaches the internal `pigeonhole://` protocol to
+  webview-created sessions checked a `session.partition` property that does
+  not exist in Electron - it has silently matched nothing, ever. Every
+  workspace created by a full sync (which never passes through the
+  workspace-creation IPC) ended up in a partition with no protocol handler:
+  its new-tab page and its error pages could not load at all, which looked
+  exactly like "the browser is broken after syncing". Adoption now attaches
+  a full session, and the fallback identifies workspaces by session identity.
+- **A Sync click can no longer silently do nothing.** The first connection
+  between two freshly linked devices can lose the tie-break moments after the
+  handshake - a Sync button that wrote into that dying socket just... sent
+  nothing, forever, with a cheerful toast claiming it was on its way. Sync
+  frames are now written with delivery verification, the pull waits for the
+  bundle to actually arrive, the push waits for the receiver's confirmation,
+  and a dropped transfer re-requests itself once on a fresh line before
+  failing visibly. A cookie-flush that stays silent could no longer wedge the
+  whole apply.
+- **The idle lock no longer locks you out while you read.** Focus inside a
+  page produced no activity ticks, so reading or watching in a workspace
+  for your idle limit locked the app on you. Idle now follows the OS-wide
+  clock (input anywhere counts, including inside pages), and key presses in
+  pages feed it too.
+- **Lighter pages.** Form detection no longer runs a full DOM scan every
+  1.6 seconds forever: a burst of scans right after each page event, then a
+  slow background cadence - the same time-to-offer for real forms at a
+  fraction of the cost. LAN sync also stops serializing the device list
+  over IPC every three seconds when nobody is listening.
+- The Atomic Mail Inbox tile on the new-tab page opens the app
+  (atomicmail.io/app) instead of the site root. A pool refresh that throws
+  unexpectedly can no longer wedge the single-flight guard. Deleted
+  workspaces drop their traffic-meter bookkeeping. The beta.9 suite no
+  longer hardcodes a machine-specific path.
+
 ## 1.2.0-beta.4 - 2026-11-30 (beta channel)
 
 **The sync system, rebuilt around how you actually use it.** The old
