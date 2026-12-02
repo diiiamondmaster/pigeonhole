@@ -2,7 +2,7 @@
 
 # [Download the latest release](https://github.com/diiiamondmaster/pigeonhole/releases)
 
-Grab **`Pigeonhole-vX.X.X-win-x64.zip`** from the Releases page - just the
+Grab **`Pigeonhole-X.X.X-win-x64.zip`** from the Releases page - just the
 runnable files, no git and no install needed. Extract it anywhere and
 double-click **`Pigeonhole.exe`**.
 
@@ -36,7 +36,8 @@ adds on top:
   *Direct/Auto/Proxy* chip, **Test exit IP** command and routing dots prove
   the exit. Community exits: HTTPS stays end-to-end encrypted, but the
   volunteer operator sees plain-HTTP and the exit IP is theirs. Turn on
-  *Beta updates* (Settings → About) to ride the 1.2 line.
+  *Beta updates* (Settings → About) to ride the beta line (the 1.3.0
+  work in progress).
 - **Built-in extensions.** Small features that ship inside the app,
   each switched on or off individually - from the puzzle button in the top
   bar or Settings → Extensions: a spell checker with right-click corrections,
@@ -123,7 +124,7 @@ adds on top:
 
 ## Quick start
 
-1. **Download** `Pigeonhole-vX.X.X-win-x64.zip` from the
+1. **Download** `Pigeonhole-X.X.X-win-x64.zip` from the
    [Releases page](https://github.com/diiiamondmaster/pigeonhole/releases)
    (the big link at the top of this README goes there too) - just the runnable
    files, no git needed. Prefer the whole codebase instead? Green `<> Code`
@@ -204,19 +205,23 @@ re-downloads.
 
 ## Roadmap
 
-- **v1.1 - per-workspace proxy routing.** Route each workspace through its
-  own SOCKS5/HTTP proxy so accounts never share an IP address. The settings
-  preview is already in the app (Workspace settings -> Network); the routing
-  itself arrives with 1.1.
-- Vault import, workspace-level history management, and light theme are also
-  on the list - see [docs/roadmap.md](docs/roadmap.md).
+- **v1.1 shipped - per-workspace proxy routing.** Every workspace can
+  route through its own SOCKS5/HTTP proxy so accounts never share an IP
+  address (Workspace settings -> Network).
+- **v1.2 shipped - the hardened proxy line.** Dead exits heal the failed
+  page automatically, the sidebar shows per-workspace route status dots,
+  the vault can export and import, and workspaces sharing one exit are
+  flagged. See [CHANGELOG.md](CHANGELOG.md).
+- Next (1.3.0, on the beta channel): workspace-level history management,
+  light theme, quick switcher for many workspaces - see
+  [docs/roadmap.md](docs/roadmap.md).
 
 ## For developers
 
 ```bash
 npm install        # electron + playwright (no runtime dependencies)
 npm start          # run the app
-npm test           # form-engine regression suite (21 assertions)
+npm test           # autofill regression suite
 npm run shots      # capture every UI state to dev-shots/
 ```
 
