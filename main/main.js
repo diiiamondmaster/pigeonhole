@@ -149,6 +149,8 @@ function mapShortcut(input) {
   if (!c && !a && k === 'f11') return { action: 'fullscreen' };
   if (!c && !a && k === 'f5') return { action: 'reload' };
   if (c && !a && k === 'f') return { action: 'find' };
+  if (c && !a && k === 'k') return { action: 'tab-switcher' };
+  if (c && !a && k === 'p') return { action: 'ws-switcher' };
   if (c && a && k === 'i') return { action: 'devtools-guest' };
   if (c && s && k === 'i') return { action: 'devtools' };
   if (c && !a && k === 'tab') return { action: s ? 'prev-tab' : 'next-tab' };

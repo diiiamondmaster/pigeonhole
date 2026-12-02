@@ -78,6 +78,7 @@ function buildAppMenu(getWindow) {
     {
       label: '&Workspaces',
       submenu: [
+        S('Quick &switcher…', 'ws-switcher', 'CmdOrCtrl+P'),
         S('Next workspace (MR&U)', 'cycle-ws', 'CmdOrCtrl+Tab'),
         S('Previous workspace (MRU)', 'cycle-ws-back', 'CmdOrCtrl+Shift+Tab'),
         { type: 'separator' },

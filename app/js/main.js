@@ -15,7 +15,7 @@ import { closeWizard } from './wizard.js';
 import { handleUpdateEvent, checkUpdates } from './updates.js';
 import { initExtPanel, toggleExtPanel, updateAdsBadge, openShieldMenu } from './extpanel.js';
 import { showMenu } from './ctxmenu.js';
-import { openSwitcher } from './switcher.js';
+import { openSwitcher, openWsSwitcher } from './switcher.js';
 import { cycleWorkspace } from './cycler.js';
 import { readerToggle, pipToggle } from './pagefx.js';
 import { initLock, setLocked } from './lock.js';
@@ -366,6 +366,7 @@ export function runAction(action, extra = {}) {
     case 'prev-tab': cycleTab(-1); break;
     case 'new-workspace': newWorkspace(); break;
     case 'tab-switcher': openSwitcher(); break;
+    case 'ws-switcher': openWsSwitcher(); break;
     case 'cycle-ws': cycleWorkspace(1); break;
     case 'cycle-ws-back': cycleWorkspace(-1); break;
     case 'undo-close': { const r = Tabs.undoClose(wsId); if (!r) toast({ title: 'Nothing to reopen', sub: 'No recently closed tab in this workspace.', type: 'info', ic: 'info', timeout: 2500 }); break; }
@@ -411,6 +412,7 @@ function onChromeKey(e) {
   else if (c && !a && k === 'r' && !inField) { e.preventDefault(); runAction('reload'); }
   else if (c && !a && k === 'f') { e.preventDefault(); runAction('find'); }
   else if (c && !a && k === 'k') { e.preventDefault(); runAction('tab-switcher'); }
+  else if (c && !a && k === 'p') { e.preventDefault(); runAction('ws-switcher'); }
   else if (c && s && k === 't') { e.preventDefault(); runAction('undo-close'); }
   else if (c && s && k === 'l') { e.preventDefault(); runAction('lock'); }
   else if (c && s && k === 'n') { e.preventDefault(); runAction('new-workspace'); }

@@ -972,6 +972,17 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .ws-tag b { color: var(--text); font-weight: 650; }
 .switcher-empty { padding: 18px 12px; text-align: center; color: var(--text-faint); font-size: 12px; }
 .switcher-foot { padding: 8px 14px; border-top: 1px solid var(--border); color: var(--text-faint); font-size: 10.5px; }
+/* workspace palette (Ctrl+P): hue chip + name + active-tab context */
+.switcher-row .switcher-sub {
+  flex-shrink: 0; max-width: 38%; font-size: 11px;
+  color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* sidebar paging hint: >9 workspaces outgrow the number keys */
+.ws-paging-hint {
+  padding: 7px 4px 3px; text-align: center; user-select: none;
+  color: var(--text-faint); font-size: 10px; letter-spacing: .02em;
+}
+.ws-paging-hint b { color: var(--text-dim); font-weight: 600; }
 
 /* ---- Ctrl+Tab workspace cycler ---- */
 .cycler-ovr {

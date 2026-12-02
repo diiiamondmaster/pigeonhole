@@ -149,6 +149,18 @@ export function renderSidebar() {
     if (!collapsed[g]) for (const tile of tiles) tilesRoot.append(tile);
   }
 
+  // paging hint (1.3.0 line): with more than nine workspaces the number
+  // keys stop short - point at the Ctrl+P quick switcher instead. A quiet
+  // line under the tiles that disappears again when the count fits the keys.
+  const staleHint = qs('#sidebar .ws-paging-hint');
+  if (staleHint) staleHint.remove();
+  if (S.workspaces().length > 9) {
+    tilesRoot.after(el('div', {
+      class: 'ws-paging-hint',
+      html: `<b>Ctrl+P</b> jumps to any workspace`
+    }));
+  }
+
   applyBars();
   refreshDupHints();     // async - dots land when the census answers
   refreshHealthHints();  // async - health dots land with it
