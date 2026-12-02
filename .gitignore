@@ -26,4 +26,4 @@ Thumbs.db
 # crash dumps from dev runs (Electron segfaults write 'core' in cwd)
 core
 core.*
-dev/proxy-target.html
+dev/*.html
