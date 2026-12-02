@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.2.0 - 2026-12-02 (stable channel)
+
+**The 1.2 line promoted to stable.** Everything that shipped across
+v1.2.0-beta.4 through v1.2.0-beta.9 is now the stable release (v1.1.0
+retired); the beta channel moves on to the 1.3.0 line. Eight E2E suites
+green on this tree (44 + 31 + 22 + 8 + 37 + 14 + 20 + 15 = 191 checks).
+
+### Highlights of the 1.2 line
+
+- **Per-workspace proxy routing**, hardened through nine beta releases:
+  dead exits heal the failed page automatically, rotation is
+  probe-gated, and recovery never touches live pages.
+- **Exit-IP connection test**: "Test exit IP" in the proxy menus proves
+  what each workspace actually got.
+- **Built-in extension system**: Spell Check, Tracker Shield, Video
+  Speed, Ad Shield (levels + per-site pause); History Guard retired.
+- **Security hardening (beta.6)**: WebRTC leak closed, site-capability
+  prompts, LAN-sync rate limits, app-lock throttling, updater helper
+  randomization.
+- **Duplicate-exit warning (beta.8)**: live + typed warnings in
+  workspace settings and amber sidebar dots when two workspaces share
+  an exit address.
+- **Sidebar status dots (beta.9)**: green = verified healthy exit, gray
+  = direct, red pulsing = dead exit healing; the amber dot wins when
+  both apply, tooltips carry country + measured latency.
+- **Vault import (beta.9)**: a vault-export JSON merges back into the
+  workspaces it names - identities only when empty, accounts upsert per
+  origin + email, password-less entries skipped.
+- **App-lock fix (beta.8)**: the lock screen names the brute-force
+  backoff wait instead of a lying "Wrong PIN".
+
+See the 1.2.0-beta.* entries below for the full per-release history.
+
 ## 1.2.0-beta.9 - 2026-12-01 (beta channel)
 
 **The "the sidebar can tell you how your routes are doing" release.** Third

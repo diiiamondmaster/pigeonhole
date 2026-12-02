@@ -1,6 +1,6 @@
 # Roadmap
 
-## Shipped in the 1.2 line (beta channel)
+## Shipped in the 1.2 line (stable since v1.2.0)
 
 - per-workspace SOCKS5/HTTP proxy routing, hardened through the 1.2.0
   betas: dead exits heal the failed page automatically, rotation is
@@ -24,8 +24,9 @@
   workspaces it names - identities are only filled when empty, accounts
   upsert per origin + email, password-less entries are skipped
 
-The 1.2 line is feature-complete; the next stop is the v1.2.0 stable
-promotion once the beta soak gate holds.
+The 1.2 line is feature-complete and promoted to stable as v1.2.0 (the
+v1.1.0 release was retired with it); the beta channel moves on to the
+1.3.0 line.
 
 ## Later
 
