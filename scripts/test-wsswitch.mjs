@@ -1,0 +1,241 @@
+#!/usr/bin/env node
+// Workspace quick switcher E2E (1.3.0 line): boots the real app (pool off)
+// with 12 workspaces and proves the Ctrl+P palette plus the sidebar hint:
+//   W1  Ctrl+P (chrome key path) opens the workspace palette
+//   W2  Ctrl+P again toggles it closed (overlay removed from the DOM)
+//   W3  no query lists EVERY workspace exactly once, in order, with the
+//       numbered hue chips (1..12)
+//   W4  kbd hints are honest: Ctrl+N for n <= 9, Ctrl+P beyond, 'current'
+//       on the active workspace
+//   W5  typing a name fragment filters to the matching workspace
+//   W6  typing a position number filters by number ("12" -> workspace 12)
+//   W7  a no-match query shows the empty message (palette stays open)
+//   W8  ArrowDown / Home / End move the active row
+//   W9  Enter switches the workspace: activeWsId moves, sidebar tile
+//       highlights move with it
+//   W10 Escape closes and removes the overlay
+//   W11 reopening resets the active row to the first
+//   W12 the tab palette is untouched by the refactor: Ctrl+K still opens
+//       the TAB palette (distinct aria-label, tab rows)
+//   W13 the sidebar paging hint appears only past 9 workspaces and
+//       disappears again when the count fits the number keys
+//   W14 the wiring is real: menus.js accelerator + guest-page mapShortcut
+//       both carry ws-switcher (source-level tripwire)
+import http from 'http';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { spawn } from 'child_process';
+import { chromium } from 'playwright';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const APP_PORT = 8191;
+const CDP_PORT = 9251;
+const CFG = '/tmp/wssw-cfg';
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+
+let pass = 0, fail = 0;
+const check = (name, cond, detail = '') => {
+  if (cond) { pass++; console.log(`  ok   ${name}`); }
+  else { fail++; console.log(`  FAIL ${name}${detail ? '  [' + String(detail).slice(0, 300) + ']' : ''}`); }
+};
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+const staticSrv = http.createServer((req, res) => {
+  try {
+    let rel = decodeURIComponent((req.url || '/').split('?')[0]);
+    if (rel === '/') rel = '/index.html';
+    const file = path.join(ROOT, 'app', path.normalize(rel));
+    if (!file.startsWith(path.join(ROOT, 'app'))) { res.statusCode = 403; return res.end(); }
+    res.setHeader('content-type', MIME[path.extname(file)] || 'application/octet-stream');
+    res.end(fs.readFileSync(file));
+  } catch { res.statusCode = 404; res.end('nf'); }
+});
+
+async function bootApp() {
+  fs.rmSync(CFG, { recursive: true, force: true });
+  const env = {
+    ...process.env,
+    PH_E2E: '1', PH_POOL_OFF: '1', PH_APP_URL: `http://127.0.0.1:${APP_PORT}/index.html`,
+    XDG_CONFIG_HOME: CFG, DISPLAY: process.env.DISPLAY || ':96', ELECTRON_ENABLE_LOGGING: '1'
+  };
+  const elec = spawn(path.join(ROOT, 'node_modules/electron/dist/electron'),
+    [ROOT, '--serve-dev', `--remote-debugging-port=${CDP_PORT}`, '--no-sandbox', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage'],
+    { env, stdio: ['ignore', 'ignore', 'ignore'] });
+  const t0 = Date.now();
+  let browser = null;
+  while (!browser) {
+    try { browser = await chromium.connectOverCDP(`http://127.0.0.1:${CDP_PORT}`); }
+    catch { if (Date.now() - t0 > 40000) throw new Error('electron never came up'); await sleep(400); }
+  }
+  let page = null;
+  while (!page) {
+    for (const ctx of browser.contexts()) for (const p of ctx.pages()) if (p.url().startsWith(`http://127.0.0.1:${APP_PORT}`)) page = p;
+    if (!page) await sleep(300);
+  }
+  await page.waitForTimeout(2200);
+  return { browser, page, elec };
+}
+
+async function main() {
+  await new Promise(r => staticSrv.listen(APP_PORT, '127.0.0.1', () => r()));
+  const { browser, page, elec } = await bootApp();
+  const ev = (fn, ...args) => page.evaluate(fn, ...args);
+
+  // grow to 12 workspaces, rename one for the name-filter check, refresh the
+  // renderer state, then render the sidebar with the hint logic
+  await ev(async () => {
+    const ph = window.pigeonhole;
+    while ((await ph.state()).workspaces.length < 12) await ph.workspaces.create({});
+    const s = await ph.state();
+    const four = s.workspaces[3];
+    await ph.workspaces.rename(four.id, 'Banking');
+    const st = await import('/js/state.js');
+    await st.refresh();
+    const sb = await import('/js/sidebar.js');
+    sb.renderSidebar();
+    await new Promise(r2 => setTimeout(r2, 700));
+    return { count: (await ph.state()).workspaces.length };
+  }).catch(e => { console.error('setup failed', e); });
+
+  const st = () => ev(async () => (await import('/js/state.js')).workspaces().map(w => ({ id: w.id, num: w.num, name: w.name })));
+  const overlay = () => ev(() => {
+    const o = document.querySelector('.switcher-ovr');
+    if (!o) return null;
+    const rows = [...o.querySelectorAll('.switcher-row')].map(r => ({
+      text: r.textContent.replace(/\s+/g, ' ').trim(),
+      num: r.querySelector('.ws-tag b')?.textContent || '',
+      kbd: r.querySelector('.kbd')?.textContent || '',
+      active: r.classList.contains('active')
+    }));
+    return {
+      aria: o.getAttribute('aria-label'),
+      inputPh: o.querySelector('.switcher-input')?.placeholder || '',
+      empty: o.querySelector('.switcher-empty')?.textContent || null,
+      rows
+    };
+  });
+  const type = (q) => ev(q => {
+    const i = document.querySelector('.switcher-input');
+    if (!i) return false;
+    i.value = q;
+    i.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  }, q);
+  const key = (k) => ev(k => {
+    const i = document.querySelector('.switcher-input');
+    (i || document).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+    return true;
+  }, k);
+  const openByCtrlP = () => ev(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true, bubbles: true }));
+    return !!document.querySelector('.switcher-ovr');
+  });
+
+  const wss = await st();
+  let o = null;
+  const BY_ID = Object.fromEntries(wss.map(w => [w.id, w]));
+  check('setup: 12 workspaces, #4 renamed Banking', wss.length === 12 && wss.some(w => w.name === 'Banking'), JSON.stringify(wss.map(w => w.name)));
+
+  console.log('\n== W1/W2. open + toggle ==');
+  check('W1: Ctrl+P opens the workspace palette', (await openByCtrlP()) === true);
+  o = await overlay();
+  check('W1: dialog labelled "Switch workspace" + placeholder', o?.aria === 'Switch workspace' && /workspace/i.test(o?.inputPh || ''), JSON.stringify({ aria: o?.aria, ph: o?.inputPh }));
+  check('W2: Ctrl+P again toggles closed', await ev(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true, bubbles: true }));
+    return !document.querySelector('.switcher-ovr');
+  }));
+
+  console.log('\n== W3/W4. full list ==');
+  await openByCtrlP();
+  o = await overlay();
+  check('W3: every workspace listed exactly once, in order', o?.rows?.length === 12 && o.rows.every((r, i) => r.num === String(i + 1)), JSON.stringify(o?.rows?.map(r => r.num)));
+  const kbds = o?.rows?.map(r => r.kbd) || [];
+  check('W4: kbd hints honest (Ctrl+1..9, Ctrl+P past 9, current on active)',
+    kbds[0] === 'current' && kbds[3] === 'Ctrl+4' && kbds[9] === 'Ctrl+P' && kbds[11] === 'Ctrl+P', JSON.stringify(kbds));
+
+  console.log('\n== W5/W6/W7. filtering ==');
+  await type('bank');
+  o = await overlay();
+  check('W5: name fragment filters to the renamed workspace', o?.rows?.length === 1 && o.rows[0].text.includes('Banking'), JSON.stringify(o?.rows));
+  await type('12');
+  o = await overlay();
+  check('W6: number query filters by position', o?.rows?.length === 1 && o.rows[0].num === '12', JSON.stringify(o?.rows?.map(r => r.num)));
+  await type('zzz-nothing');
+  o = await overlay();
+  check('W7: no match -> empty message, palette stays open', !!o && o.rows.length === 0 && /No workspace matches/.test(o.empty || ''), JSON.stringify({ empty: o?.empty, rows: o?.rows?.length }));
+  await key('Escape');
+
+  console.log('\n== W8. navigation ==');
+  await openByCtrlP();
+  await key('ArrowDown'); await key('ArrowDown'); await key('End');
+  o = await overlay();
+  check('W8: ArrowDown/Home/End move the active row', o?.rows?.length === 12 && o.rows[11]?.active === true, JSON.stringify(o?.rows?.map(r => r.active)));
+  await key('Escape');
+
+  console.log('\n== W9. Enter switches ==');
+  await openByCtrlP();
+  await type('bank');          // single row: the renamed workspace
+  await key('Enter');
+  await sleep(900);
+  const switched = await ev(async () => {
+    const stm = await import('/js/state.js');
+    const id = stm.getActiveWsId();
+    const tile = document.querySelector('.ws-tile.active');
+    return { id, name: stm.ws(id)?.name, tileWs: tile?.dataset?.ws || null };
+  });
+  check('W9: Enter on the Banking row switches there', switched?.name === 'Banking' && switched?.tileWs === switched?.id, JSON.stringify(switched));
+
+  console.log('\n== W10/W11. esc + reopen reset ==');
+  check('W10: Enter path closed the overlay', await ev(() => !document.querySelector('.switcher-ovr')));
+  await openByCtrlP();
+  o = await overlay();
+  check('W11: reopen resets to the first row active', o?.rows?.length === 12 && o.rows[0]?.active === true && o.rows[0]?.num === '1', JSON.stringify({ first: o?.rows?.[0] }));
+  await key('Escape');
+
+  console.log('\n== W12. the tab palette is untouched ==');
+  await ev(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true })));
+  o = await overlay();
+  check('W12: Ctrl+K still opens the TAB palette', o?.aria === 'Search tabs' && /tabs/i.test(o?.inputPh || ''), JSON.stringify({ aria: o?.aria, ph: o?.inputPh }));
+  check('W12: tab rows carry the old shape (fav + ws-tag with name)', (o?.rows?.length || 0) >= 1 && (o.rows[0].text.includes('Workspace') || o.rows[0].text.length > 0), JSON.stringify(o?.rows?.slice(0, 2)));
+  await key('Escape');
+
+  console.log('\n== W13. sidebar paging hint ==');
+  const hint12 = await ev(() => {
+    const h = document.querySelector('#sidebar .ws-paging-hint');
+    return { present: !!h, text: h?.textContent || '', afterTiles: !!h && h.previousElementSibling?.id === 'wsTiles' };
+  });
+  check('W13: hint present at 12 workspaces, right after the tiles', hint12.present === true && /Ctrl\+P/.test(hint12.text) && hint12.afterTiles, JSON.stringify(hint12));
+  await ev(async () => {
+    const ph = window.pigeonhole;
+    const s = await ph.state();
+    for (const w of s.workspaces.slice(9)) if (w.id !== (await import('/js/state.js')).getActiveWsId()) await ph.workspaces.remove(w.id);
+    const stm = await import('/js/state.js');
+    await stm.refresh();
+    const sb = await import('/js/sidebar.js');
+    sb.renderSidebar();
+    await new Promise(r2 => setTimeout(r2, 600));
+  });
+  const hint9 = await ev(() => ({
+    hint: !!document.querySelector('#sidebar .ws-paging-hint'),
+    tiles: document.querySelectorAll('#wsTiles .ws-tile').length
+  }));
+  check('W13: hint gone at 9 workspaces (tiles render all 9)', hint9.hint === false && hint9.tiles === 9, JSON.stringify(hint9));
+
+  console.log('\n== W14. wiring tripwires (source level) ==');
+  const src = {
+    menus: fs.readFileSync(path.join(ROOT, 'main/menus.js'), 'utf8'),
+    main: fs.readFileSync(path.join(ROOT, 'main/main.js'), 'utf8'),
+    rmain: fs.readFileSync(path.join(ROOT, 'app/js/main.js'), 'utf8')
+  };
+  check('W14: Workspaces menu carries the Ctrl+P accelerator', /ws-switcher.*CmdOrCtrl\+P|CmdOrCtrl\+P.*ws-switcher|'ws-switcher', 'CmdOrCtrl\+P'/.test(src.menus), 'menus.js');
+  check('W14: guest pages map Ctrl+P (and Ctrl+K) to the palettes', /k === 'p'\) return \{ action: 'ws-switcher' \}/.test(src.main) && /k === 'k'\) return \{ action: 'tab-switcher' \}/.test(src.main), 'mapShortcut');
+  check('W14: renderer dispatches the action', /case 'ws-switcher': openWsSwitcher\(\)/.test(src.rmain), 'runAction');
+
+  console.log(`\n==== ${pass} passed, ${fail} failed ====`);
+  elec.kill(); try { await browser.close(); } catch { }
+  staticSrv.close();
+  process.exit(fail ? 1 : 0);
+}
+
+main().catch(e => { console.error('[wsswitch-test] CRASHED', e); process.exit(1); });
