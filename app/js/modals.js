@@ -537,19 +537,47 @@ export async function wsSettingsModal(wsId, opts = {}) {
   const passIn = el('input', { class: 'input mono', type: 'password', placeholder: p.hasPassword ? 'saved - type to replace' : 'password (optional)' });
   const bypassIn = el('input', { class: 'input mono span2', placeholder: 'bypass list, e.g. *.company.com;<local>', value: p.bypass || '' });
 
-  // duplicate-exit warning: another workspace already exits through the
-  // exact same proxy -> accounts would share an IP
+  // duplicate-exit warning, two layers: two workspaces on one exit address
+  // share one public IP - which defeats identity separation.
+  //   typed - editing custom fields that collide with ANY other workspace's
+  //           exit (custom or pool-assigned alike)
+  //   live  - this workspace's CURRENT exit is shared right now: the pool
+  //           can hand one exit to two workspaces when it runs dry, a
+  //           supervisor swap can land on a taken exit, and two custom
+  //           configs can point at the same proxy. Nothing auto-rotates -
+  //           the user may have a reason; the warning just says it.
   const dupOf = () => S.workspaces().find(x =>
-    x.id !== w.id && x.proxy && x.proxy.enabled && x.proxy.mode !== 'auto' &&
+    x.id !== w.id && x.proxy && x.proxy.enabled &&
     String(x.proxy.host || '').toLowerCase() === String(hostIn.value || '').trim().toLowerCase() &&
     Number(x.proxy.port) === Number(portIn.value) &&
     (x.proxy.scheme === 'socks5') === (scheme === 'socks5'));
   const dupWarn = el('div', { class: 'pill danger', style: { display: 'none', marginTop: '10px' } });
-  const syncDup = () => {
+  const wsLabel = (x) => `Workspace ${x.num}${x.name && !/^Workspace \d+$/.test(x.name) ? ` (${x.name})` : ''}`;
+  const syncDup = () => {   // typed collision in the custom fields
     const o = (mode === 'custom') ? dupOf() : null;
-    dupWarn.style.display = o ? '' : 'none';
-    dupWarn.textContent = o ? `Workspace ${o.num} already exits through this exact proxy - both would share one IP.` : '';
+    if (o) {
+      dupWarn.style.display = '';
+      dupWarn.textContent = `${wsLabel(o)} already exits through this exact proxy - both would share one IP.`;
+      return true;
+    }
+    dupWarn.style.display = 'none';
+    return false;
   };
+  const syncLiveDup = async () => {   // live collision on the saved exit
+    try {
+      const dupes = await PH().pool.dupes();
+      const grp = (dupes || []).find(g => g.members.some(m => m.wsId === w.id));
+      const others = grp ? grp.members.filter(m => m.wsId !== w.id) : [];
+      if (!others.length) { dupWarn.style.display = 'none'; return; }
+      dupWarn.style.display = '';
+      dupWarn.textContent = others.length === 1
+        ? `${wsLabel(others[0])} also exits through ${grp.exit} - these two identities share one public IP.`
+        : `${others.map(m => wsLabel(m)).join(', ')} also exit through ${grp.exit} - these identities share one public IP.`;
+    } catch { dupWarn.style.display = 'none'; }
+  };
+  const refreshDupWarn = async () => { if (!syncDup()) await syncLiveDup(); };
+  hostIn.addEventListener('input', syncDup);
+  portIn.addEventListener('input', syncDup);
 
   // live exit-IP probe: fetches an IP service through THIS workspace's session
   const ipOut = el('div', { class: 'hint', style: { marginTop: '8px', minHeight: '14px' }, text: '' });
@@ -580,6 +608,7 @@ export async function wsSettingsModal(wsId, opts = {}) {
     } else {
       exitChip.lastChild.textContent = 'Direct connection - your own IP';
     }
+    refreshDupWarn();   // the exit just changed - re-check who shares it
   };
   const renderPoolStat = async () => {
     try {
@@ -648,7 +677,7 @@ export async function wsSettingsModal(wsId, opts = {}) {
   const schemeSeg = el('div', { class: 'seg span2' }, [['socks5', 'SOCKS5'], ['http', 'HTTP']].map(([k, l]) =>
     el('button', {
       class: scheme === k ? 'on accent' : '', text: l,
-      onclick: () => { scheme = k; [...schemeSeg.children].forEach((b, i) => b.classList.toggle('on', i === (k === 'socks5' ? 0 : 1))); [...schemeSeg.children].forEach(b => b.classList.toggle('accent', b.classList.contains('on'))); syncDup(); }
+      onclick: () => { scheme = k; [...schemeSeg.children].forEach((b, i) => b.classList.toggle('on', i === (k === 'socks5' ? 0 : 1))); [...schemeSeg.children].forEach(b => b.classList.toggle('accent', b.classList.contains('on'))); refreshDupWarn(); }
     })));
   const proxyFields = el('div', { class: 'proxy-grid', style: { display: mode === 'custom' ? '' : 'none' } }, schemeSeg, hostIn, portIn, userIn, passIn, bypassIn);
 
@@ -662,7 +691,7 @@ export async function wsSettingsModal(wsId, opts = {}) {
         [...modeSeg.children].forEach(b => { b.classList.toggle('on', b.id === 'mode-' + k); b.classList.toggle('accent', b.classList.contains('on')); });
         proxyFields.style.display = mode === 'custom' ? '' : 'none';
         autoPanel.style.display = mode === 'auto' ? '' : 'none';
-        syncDup();
+        refreshDupWarn();
         if (k === 'auto') { await goAuto(); }
         if (k === 'direct') {
           await PH().workspaces.setProxyMode(w.id, 'direct');
@@ -687,7 +716,7 @@ export async function wsSettingsModal(wsId, opts = {}) {
   if (mode === 'auto') { renderExit(); }
   renderPoolStat();
   loadRegions();
-  syncDup();
+  refreshDupWarn();
   if (mode !== 'custom') {
     proxyFields.querySelectorAll('input, button, select').forEach(x => { x.disabled = mode === 'custom'; });
   }

@@ -12,9 +12,10 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { spawn } from 'child_process';
+import { fileURLToPath } from 'url';
 import { chromium } from 'playwright';
 
-const ROOT = '/home/z/my-project/work-pigeonhole';
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const base = Number(process.argv[2] || 8810);
 const APP_PORT = base, CDP = base + 100, SITE = base + 200;
 const CFG = `/tmp/probe-${base}`;

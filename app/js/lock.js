@@ -39,7 +39,10 @@ function showLock() {
     if (!pin) return;
     const r = await PH().lock.unlock(pin);
     if (!r.ok) {
-      err.textContent = 'Wrong PIN';
+      // brute-force backoff: the main process refuses EVERY attempt (right
+      // PIN included) while a wait is running - say so, or the honest user
+      // who mistyped once sees "Wrong PIN" for their correct PIN
+      err.textContent = r.wait ? `Too many attempts — wait ${r.wait}s` : 'Wrong PIN';
       input.value = '';
       input.focus();
       input.classList.remove('shake');

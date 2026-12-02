@@ -1,24 +1,34 @@
 # Roadmap
 
-## v1.1 - per-workspace proxy routing + extensions
+## Shipped in the 1.2 line (beta channel)
 
-**In the 1.1.0-beta.1 pre-release (beta channel):**
+- per-workspace SOCKS5/HTTP proxy routing, hardened through the 1.2.0
+  betas: dead exits heal the failed page automatically, rotation is
+  probe-gated, and recovery never touches live pages
+- the exit-IP connection test is shipped: **Test exit IP** in the proxy
+  menus proves what each workspace actually got
+- the built-in extension system with Spell Check, Tracker Shield, Video
+  Speed and Ad Shield (levels + per-site pause); History Guard retired
+- security hardening (1.2.0-beta.6): WebRTC leak closed, site-capability
+  prompts, LAN-sync rate limits, app-lock throttling, updater helper
+  randomization
+- the duplicate-IP warning (1.2.0-beta.8): when two workspaces share an
+  exit address, workspace settings shows a live warning naming the other
+  workspace, the custom fields flag a taken address while you type, and
+  the sidebar marks the tiles with an amber dot
+- sidebar status dots (1.2.0-beta.9): every tile quietly shows the state
+  of its route - green = verified healthy exit, gray = direct, red
+  (pulsing) = the exit died and the pool is finding a replacement; the
+  amber shared-exit dot wins when both apply, tooltips explain everything
+- vault import (1.2.0-beta.9): a vault-export JSON merges back into the
+  workspaces it names - identities are only filled when empty, accounts
+  upsert per origin + email, password-less entries are skipped
 
-- per-workspace SOCKS5/HTTP proxy routing with optional credentials (stored
-  encrypted alongside the vault) and a bypass list
-- the built-in extension system (Settings → Extensions) with three
-  individually manageable extensions: Spell Check, Tracker Shield, History
-  Guard
-
-**Still planned for the v1.1 line:**
-
-- a connection test that shows the exit IP per workspace
-- a duplicate-IP warning when two workspaces share an exit address
-- status dots on the sidebar tiles
+The 1.2 line is feature-complete; the next stop is the v1.2.0 stable
+promotion once the beta soak gate holds.
 
 ## Later
 
-- Vault import (JSON) to pair with the existing export
 - Per-workspace history management (search + clear ranges)
 - Light theme
 - Workspaces > 9: quick switcher (Ctrl+X style) and sidebar paging hints

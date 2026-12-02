@@ -289,19 +289,26 @@ async function main() {
       const wrong = await L.unlock('9999');
       await new Promise(r2 => setTimeout(r2, 250));
       const stillLocked = !!document.querySelector('.lock-ovr');
+      // brute-force backoff: right after a wrong PIN the NEXT attempt is
+      // refused for ~1s no matter what it types - even the right PIN. The
+      // response must carry the wait so the lock screen can say so.
+      const duringBackoff = await L.unlock('4242');
+      // outlive the 1s backoff before the honest attempt
+      await new Promise(r2 => setTimeout(r2, 1200));
       const right = await L.unlock('4242');
       await new Promise(r2 => setTimeout(r2, 300));
       const unlocked = !document.querySelector('.lock-ovr');
       await L.setPolicy({ idleMinutes: 0 });
-      return { overlayShown, wrong: wrong.ok, stillLocked, right: right.ok, unlocked };
+      return { overlayShown, wrong: wrong.ok, stillLocked, backoffWait: duringBackoff.wait || 0, right: right.ok, unlocked };
     });
     check('locking covers the app with the PIN overlay', r.overlayShown);
     check('a wrong PIN does not unlock', r.wrong === false && r.stillLocked);
+    check('the backoff names its wait (even for the right PIN)', r.backoffWait >= 1, 'wait=' + r.backoffWait);
     check('the right PIN unlocks in place', r.right === true && r.unlocked);
   }
 
-  // ============ S8: cross-device sync (LAN engine, beta.8 transport) ============
-  console.log('\n== S8. LAN sync: setup, wire protocol, never backwards ==');
+  // ============ S8: cross-device sync (LAN engine, decision-driven) ============
+  console.log('\n== S8. LAN sync: setup, wire protocol, nothing moves without a decision ==');
   {
     const PASS = 'seal-me-7';
     const PORT = 47951;
@@ -329,7 +336,7 @@ async function main() {
       const head = Buffer.alloc(4); head.writeUInt32BE(body.length, 0);
       return Buffer.concat([head, body]);
     };
-    const talk = (frames) => new Promise((resolve) => {
+    const talk = (frames, waitMs = 2200) => new Promise((resolve) => {
       const sock = net.connect({ host: '127.0.0.1', port: PORT, timeout: 4000 });
       const out = [];
       let buf = Buffer.alloc(0);
@@ -344,7 +351,7 @@ async function main() {
         }
       });
       sock.on('error', () => resolve(out));
-      setTimeout(() => { sock.destroy(); resolve(out); }, 2200);
+      setTimeout(() => { sock.destroy(); resolve(out); }, waitMs);
     });
     const hello = mkFrame({ kind: 'hello', device: 'dev-rawpeer0001', name: 'RawPeer', port: 59999, time: Date.now() });
     const manifest = mkFrame({ kind: 'manifest', device: 'dev-rawpeer0001', name: 'RawPeer', rev: 5, settingsAt: 0, ws: {}, deleted: {} });
@@ -365,16 +372,16 @@ async function main() {
     const r1 = await talk([hello, manifest, mkFrame({ kind: 'ws', bundle: staleBundle })]);
     await ev(async () => { const { refresh } = await import('/js/state.js'); await refresh(); });
     const nameAfterStale = await ev(async ([wsId]) => (await import('/js/state.js')).ws(wsId).name, [wsA]);
-    check('an OLDER peer bundle changes nothing over the wire', nameAfterStale === cur, JSON.stringify({ cur, nameAfterStale }));
+    check('an unsolicited peer bundle changes nothing (sync is a decision)', nameAfterStale === cur, JSON.stringify({ cur, nameAfterStale }));
 
-    // 2. peer with a NEWER clock: the rename merges in
-    const newerBundle = JSON.parse(JSON.stringify(staleBundle));
-    newerBundle.workspaces[0].name = 'peer-newer-name';
-    newerBundle.workspaces[0].updatedAt = Date.now() + 1000;
-    await talk([hello, manifest, mkFrame({ kind: 'ws', bundle: newerBundle })]);
-    await ev(async () => { const { refresh } = await import('/js/state.js'); await refresh(); });
-    const nameAfterNewer = await ev(async ([wsId]) => (await import('/js/state.js')).ws(wsId).name, [wsA]);
-    check('a NEWER peer bundle merges in over the wire', nameAfterNewer === 'peer-newer-name', nameAfterNewer);
+    // 2. the DECISION path: a linked peer asking "send me your everything"
+    // gets a sealed full bundle back over the same socket
+    const st2 = await talk([hello, manifest, mkFrame({ kind: 'sync-request', device: 'dev-rawpeer0001', name: 'RawPeer', nonce: 'n-raw-1' })], 4500);
+    const fullFrame = st2.find(f => f && f.kind === 'full');
+    const bundle = fullFrame && fullFrame.bundle;
+    check('a sync-request over the wire returns the full bundle', !!bundle && bundle.bundle === 'pigeonhole-sync' && Array.isArray(bundle.workspaces) && bundle.workspaces.some(w => w.id === wsA), JSON.stringify({ kinds: st2.map(f => f && f.kind) }));
+    const wsInBundle = bundle && bundle.workspaces.find(w => w.id === wsA);
+    check('the bundle carries the real workspace (name + tabs list)', wsInBundle && wsInBundle.name === cur && Array.isArray((bundle.tabs || {})[wsA]), JSON.stringify({ name: wsInBundle && wsInBundle.name, tabs: Array.isArray((bundle.tabs || {})[wsA]) }));
 
     // 3. wrong passphrase: the raw peer cannot even handshake
     const bad = await new Promise((resolve) => {

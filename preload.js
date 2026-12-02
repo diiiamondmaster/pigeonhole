@@ -53,7 +53,9 @@ contextBridge.exposeInMainWorld('pigeonhole', {
     rotate: (wsId) => invoke('ph:pool-rotate', wsId),
     heal: (wsId) => invoke('ph:pool-heal', wsId),
     notePage: (wsId, ok) => invoke('ph:pool-note-page', wsId, !!ok),
-    bulk: () => invoke('ph:pool-bulk')
+    bulk: () => invoke('ph:pool-bulk'),
+    dupes: () => invoke('ph:pool-dupes'),
+    health: () => invoke('ph:pool-health')
   },
   tabs: { save: (wsId, tabs) => invoke('ph:tabs-save', wsId, tabs) },
   history: { add: (wsId, entry) => invoke('ph:history-add', wsId, entry) },
@@ -72,7 +74,8 @@ contextBridge.exposeInMainWorld('pigeonhole', {
     addAccount: (wsId, acct) => invoke('ph:vault-add-account', wsId, acct),
     removeAccount: (wsId, origin, email) => invoke('ph:vault-remove-account', wsId, origin, email),
     secret: (wsId, which, ref) => invoke('ph:vault-secret', wsId, which, ref),
-    exportVault: (wsId) => invoke('ph:vault-export', wsId)
+    exportVault: (wsId) => invoke('ph:vault-export', wsId),
+    importVault: (payload) => invoke('ph:vault-import', payload)
   },
   ui: { set: (patch) => invoke('ph:ui-set', patch) },
   updates: {

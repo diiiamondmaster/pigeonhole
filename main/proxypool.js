@@ -603,6 +603,80 @@ function usedExits() {
   return out;
 }
 
+// duplicate-exit census: every proxy-enabled workspace grouped by its exit
+// address (scheme + host:port). The pool normally hands out one exit per
+// workspace, but pick() shares an exit as a last resort when the pool runs
+// dry, and custom configs can point two workspaces at the same proxy. Either
+// way those workspaces share one public IP - which is exactly what identity
+// separation is supposed to prevent, so the UI warns (nothing is auto-changed:
+// the user may have a reason, and rotating on their behalf could break logins).
+function exitDupes() {
+  const store = hook.store;
+  if (!store) return [];
+  const groups = new Map();
+  for (const w of store.state.workspaces) {
+    if (!w.proxy || !w.proxy.enabled || !w.proxy.host || !w.proxy.port) continue;
+    const k = `${w.proxy.scheme}://${w.proxy.host}:${w.proxy.port}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push({
+      wsId: w.id, num: w.num, name: w.name || `Workspace ${w.num}`,
+      mode: w.proxy.mode === 'auto' ? 'auto' : 'custom',
+      source: w.proxy.source || null, country: w.proxy.country || ''
+    });
+  }
+  const out = [];
+  for (const [exit, members] of groups) {
+    if (members.length > 1) out.push({ exit, members });
+  }
+  return out;
+}
+
+// per-workspace route health census for the sidebar status dots:
+//   'direct'  no proxy - traffic leaves under the user's real IP
+//   'ok'      exit is in the verified pool and answered a probe recently
+//   'custom'  user-configured proxy the pool does not monitor (no record,
+//             no judgement - the dot stays green, the tooltip is honest)
+//   'dead'    the exit stopped answering (probe fail streak hit the dead
+//             bar, or the pool dropped it) and the supervisor is finding a
+//             replacement; during an interface-churn window probes say
+//             nothing, so failures are forgiven and nothing reads dead
+//   'unknown' pool-exit route but the pool has not verified anything yet
+//             this session (boot grace) - the renderer shows no dot at all
+// until the first verdict lands
+function exitHealth() {
+  const store = hook.store;
+  if (!store) return [];
+  const inChurn = now() < (st.churnUntil || 0);
+  const byKey = new Map(st.verified.map(v => [keyOf(v), v]));
+  const out = [];
+  for (const w of store.state.workspaces) {
+    const p = w.proxy;
+    if (!p || !p.enabled || !p.host || !p.port) {
+      out.push({ wsId: w.id, state: 'direct' });
+      continue;
+    }
+    const mode = p.mode === 'auto' ? 'auto' : 'custom';
+    const v = byKey.get(`${p.host}:${p.port}`);
+    if (!v) {
+      out.push({
+        wsId: w.id,
+        state: mode === 'auto' ? (st.fetchedAt ? 'dead' : 'unknown') : 'custom',
+        mode
+      });
+      continue;
+    }
+    const dead = !inChurn && ((v.failStreak || 0) >= DEAD_AFTER_STREAK || !freshOk(v));
+    out.push({
+      wsId: w.id,
+      state: dead ? 'dead' : 'ok',
+      mode,
+      country: v.country || p.country || '',
+      latencyMs: Math.round(num(v.ewmaMs, 0)) || num(p.latencyMs, 0) || null
+    });
+  }
+  return out;
+}
+
 // the assignable pool for a region preference:
 //   'any'  -> everything, score-ranked (proximity is already in the score)
 //   'near' -> same-region exits when at least 2 exist, else everything
@@ -1034,4 +1108,4 @@ async function migrate() {
   return n;
 }
 
-module.exports = { init, bind, refresh, status, assign, rotate, heal, bulk, regions, migrate, notePage, sweep, sweepNow: sweep, _st: st, onNetworkChurn };
+module.exports = { init, bind, refresh, status, assign, rotate, heal, bulk, regions, migrate, notePage, sweep, sweepNow: sweep, exitDupes, exitHealth, _st: st, onNetworkChurn };

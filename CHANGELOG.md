@@ -1,5 +1,134 @@
 # Changelog
 
+## 1.2.0-beta.9 - 2026-12-01 (beta channel)
+
+**The "the sidebar can tell you how your routes are doing" release.** Third
+autonomous maintenance pass: the last planned 1.2-line QoL item (per-tile
+status dots) shipped, and the vault learned to import what the export writes.
+Eight E2E suites green on this tree (44 + 31 + 22 + 8 + 37 + 14 + 20 + 15 =
+191 checks).
+
+### Added
+
+- **Sidebar proxy-health status dots (last planned 1.2-line item).** Every
+  tile now quietly carries the state of its route, on the corner opposite
+  the amber shared-exit dot:
+  - green = the exit is verified healthy (the tooltip names the country and
+    the measured latency);
+  - gray = the workspace is direct - traffic leaves under your real IP;
+  - red, pulsing = the exit stopped answering and the pool is already
+    finding a replacement;
+  - a custom proxy outside the pool stays green with an honest tooltip
+    ("outside the pool, not monitored"); while the pool is still booting
+    nothing is claimed at all.
+  One dot per tile: the amber shared-exit dot wins when both would apply,
+  and the composed tooltip always carries both lines. The dots refresh on
+  every sidebar render, on the pool's own sweep/rotation events, and on a
+  slow fallback interval - a route can die and heal with no UI action.
+  Backed by a new `ph:pool-health` census in the main process that mirrors
+  the supervisor's dead/churn semantics (failures are forgiven during an
+  interface-churn window, so a VPN hop never flashes red).
+
+- **Vault import (JSON).** The counterpart to the existing export: pick a
+  vault-export file and it merges into the workspaces it names. The guards
+  that matter for a file full of plain-text secrets:
+  - an identity only ever fills an EMPTY identity - a live one is never
+    overwritten silently;
+  - accounts upsert per origin + email, so re-importing rotates the stored
+    password instead of duplicating the row;
+  - password-less entries are skipped - an empty string can never clobber
+    a stored secret;
+  - workspace names the file mentions but the store does not have are
+    counted in the report, not guessed at;
+  - the vault header gains an Import button next to Export and the toast
+    reports exactly what was set, updated and skipped.
+
+### Tests
+
+- New `test-dots` suite (20 checks): census verdicts, gray/green/red dots
+  with honest tooltips, the amber-wins rule with a composed tooltip, and
+  the full lifecycle - every fake exit killed turns the tile red with no
+  lying swap while the pool is empty, reviving them heals it back to
+  green. The shared fake-pool harness gained `restart(name)` (rebuild a
+  killed fake on the same port) and the HTTP fakes learned `kill()`.
+- New `test-vault` suite (15 checks): match-and-fill, skip-live-identity,
+  upsert-rotates, unknown names, the empty-password guard, rejection of
+  non-vault JSON, and the imported secret decrypting back exactly.
+
+## 1.2.0-beta.8 - 2026-12-01 (beta channel)
+
+**The "two identities should not share one IP" release.** Second autonomous
+maintenance pass: the roadmap's duplicate-exit warning shipped end to end, a
+real lock-screen bug fixed, and the LAN-sync suite updated to the protocol
+that actually exists. Six E2E suites green on this tree (44 + 31 + 22 + 8 +
+37 + 14 checks).
+
+### Added
+
+- **Duplicate-exit warning (roadmap item).** Two workspaces exiting through
+  the same address share one public IP - which defeats identity separation.
+  The pool already avoided handing out doubles (it shares an exit only as a
+  last resort), but nothing told you when it happened. Now:
+  - the pool keeps a live census of every exit address and who uses it
+    (`ph:pool-dupes` IPC), covering pool-assigned and custom proxies alike;
+  - workspace settings shows a warning pill naming the other workspace and
+    the shared address, live - it updates when an auto exit lands or rotates;
+  - typing a custom proxy whose address another workspace already exits
+    through (pool-routed ones included - previously only custom-vs-custom was
+    compared) flags it while you type, not just when you open the modal;
+  - the sidebar marks shared-exit tiles with a small amber dot; the hover
+    tooltip and the tile title say who shares the exit;
+  - nothing rotates automatically - you may have a reason, and swapping an
+    exit under a logged-in account would break it. The warning just says it.
+
+### Fixed
+
+- **The lock screen said "Wrong PIN" for your correct PIN.** After one wrong
+  attempt the brute-force backoff refuses every entry for a wait (1s, 2s,
+  4s...) - including the right PIN - but the lock screen only ever printed
+  "Wrong PIN", so an honest user retyping correctly saw the lie. It now shows
+  "Too many attempts - wait Ns" while the backoff runs.
+
+### Tests
+
+- The beta.7 feature suite was lagging behind two shipped changes: S7 now
+  honors the PIN backoff (and asserts the wait is reported), and S8 was
+  rewritten for the decision-driven LAN sync protocol - an unsolicited peer
+  bundle changes nothing, and a `sync-request` over the wire returns the full
+  bundle. The old checks tested the retired auto-merge model (37 checks now).
+- New duplicate-exit suite (`scripts/test-dupes.mjs`): the census starts
+  clean, reports both members of a shared exit, the modal warns live, a
+  direct workspace stays quiet, the typed warning catches pool collisions,
+  the sidebar dots appear and clear (14 checks).
+
+## 1.2.0-beta.7 - 2026-12-01 (beta channel)
+
+**The "no silent failures in settings" release.** First autonomous
+maintenance pass: a validation bug fixed, tooling cleaned up, docs synced
+with what actually shipped. Both E2E suites re-verified green on this tree
+(44 + 31 + 22 + 8 checks).
+
+### Fixed
+
+- **A per-site Ad Shield rule with a malformed address saved nothing and
+  said nothing.** The settings handler silently threw away site rules whose
+  origin did not parse - you toggled "pause blocking on this site", it
+  looked saved, and nothing was stored. Malformed origins are now rejected
+  with a clear error, and accepted ones are normalized before they reach
+  the store (path/query stripped, host punycoded), so the rule you see is
+  the rule you get.
+- `scripts/boot-probe.mjs` no longer hardcodes a machine-specific absolute
+  path; it finds the repo from its own location, so it runs from any clone.
+- The committed-but-empty `scripts/quick-ipc-check.mjs` stub is gone.
+
+### Docs
+
+- The roadmap now matches reality: the exit-IP connection test shipped in
+  the 1.2 line, the extension lineup is current (Spell Check, Tracker
+  Shield, Video Speed, Ad Shield - History Guard retired), and what is
+  genuinely still planned (duplicate-IP warning, sidebar status dots) is
+  listed as such.
+
 ## 1.2.0-beta.6 - 2026-12-01 (beta channel)
 
 **The hardening release: same experience, smaller attack surface, less
