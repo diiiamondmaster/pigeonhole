@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.0-beta.10 - 2026-12-02 (beta channel)
+
+**The "past 9, from the keyboard" release - the 1.3.0 line opens.** First
+item of the 1.3.0 roadmap: a workspace quick switcher. `Ctrl+P` opens a
+type-to-filter palette of every workspace - numbered hue chips like the
+sidebar tiles, the active tab as context, honest keyboard hints (Ctrl+1..9
+for the first nine, Ctrl+P beyond) - Enter switches, Esc closes, and a
+quiet sidebar paging hint appears only when there are more than nine
+workspaces (it disappears again when the count fits the keys). Guest pages
+can now open both palettes: `Ctrl+K` never fired inside pages before this.
+Also on this build: the stable line's docs and hygiene fixes (README
+verification pass, .gitignore) synced back into the beta branch. Nine E2E
+suites green - 211 checks (the new 20-check quick-switcher suite included).
+
 ## 1.2.0 - 2026-12-02 (stable channel)
 
 **The 1.2 line promoted to stable.** Everything that shipped across

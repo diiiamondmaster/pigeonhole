@@ -28,11 +28,19 @@ The 1.2 line is feature-complete and promoted to stable as v1.2.0 (the
 v1.1.0 release was retired with it); the beta channel moves on to the
 1.3.0 line.
 
+## The 1.3.0 line (in progress, on the beta channel)
+
+- Workspaces > 9 (shipped first, v1.2.0-beta.10): a `Ctrl+P` quick
+  switcher - a type-to-filter palette of every workspace with numbered
+  hue chips, the active tab as context and Enter to switch - plus a
+  quiet sidebar paging hint that appears only when the tiles outgrow
+  the number keys. Guest pages can open both palettes now (Ctrl+K
+  never fired inside pages before this)
+
 ## Later
 
 - Per-workspace history management (search + clear ranges)
 - Light theme
-- Workspaces > 9: quick switcher (Ctrl+X style) and sidebar paging hints
 - Optional per-workspace user-agent override
 
 ## Not planned

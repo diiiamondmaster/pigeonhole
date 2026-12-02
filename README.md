@@ -69,9 +69,12 @@ adds on top:
   when one changes (VPN up/down, laptop wake), re-applies every workspace
   proxy and holds proxy rotation while the network settles.
 - **Keyboard-first switching.** `Ctrl+K` searches open tabs across every
-  workspace and jumps straight there; `Ctrl+Tab` cycles workspaces in
-  most-recently-used order (the same order the tile trails encode), and
-  `Ctrl+1..9` jumps to a tile. `Ctrl+Shift+T` reopens a closed tab.
+  workspace and jumps straight there; `Ctrl+P` opens the same style of
+  palette for the workspaces themselves (type a name or number, Enter
+  switches - the only way to reach tiles past 9 from the keyboard);
+  `Ctrl+Tab` cycles workspaces in most-recently-used order (the same
+  order the tile trails encode), and `Ctrl+1..9` jumps to a tile.
+  `Ctrl+Shift+T` reopens a closed tab.
 - **Pinned tabs and undo-close.** Pin a tab (right-click → Pin) for a
   compact, close-others-proof staple - your mailbox page, for instance.
   Closed tabs are remembered per workspace (last 10) for instant reopen.
@@ -193,6 +196,7 @@ re-downloads.
 | `Alt+1` ... `Alt+9` | Switch to workspace 1-9 |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous workspace (MRU order) |
 | `Ctrl+1`..`Ctrl+9` (or `Alt+1`..`9`) | Jump to that workspace tile |
+| `Ctrl+P` | Workspace quick switcher - filter + switch, covers tiles past 9 |
 | `Ctrl+K` | Search open tabs across all workspaces |
 | `Ctrl+Shift+T` | Reopen closed tab |
 | `Ctrl+PageUp` / `Ctrl+PageDown` | Next / previous tab (in this workspace) |
