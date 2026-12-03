@@ -43,9 +43,15 @@ v1.1.0 release was retired with it); the beta channel moves on to the
   the next navigation carries it), resets to the default with one click,
   and touches nothing else about the isolation model.
 
+- Per-workspace history management (shipped, v1.3.0-beta.2): a history
+  manager per workspace - topbar clock button, `Ctrl+H`, or the workspace
+  context menu - with live search over titles and addresses, per-entry
+  delete, "Delete shown" for filtered sets, and confirmed range clears
+  (Last hour / 24 hours / 7 days / Everything). Clicking an entry reopens
+  the page in its workspace; the address-bar suggestions stay in sync.
+
 ## Later
 
-- Per-workspace history management (search + clear ranges)
 - Light theme
 
 ## Not planned

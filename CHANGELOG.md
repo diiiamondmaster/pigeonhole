@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.0-beta.2 - 2026-12-03 (beta channel)
+
+**The third 1.3.0 item: per-workspace history management.** The clock
+button in the top bar (or `Ctrl+H`, or the workspace context menu) opens
+a history manager for the active workspace: every page it visited,
+newest first, with a live search over titles and addresses, a per-entry
+remove on hover, and one-click range clears - Last hour, Last 24 hours,
+Last 7 days, Everything - each behind a confirmation. Clicking an entry
+reopens that page in its workspace. Search-filtered lists can be deleted
+as a set ("Delete shown"), which makes "remove everything from this
+site" a two-click operation. The address-bar suggestions stay in sync
+with every change. Eleven E2E suites green - 257 checks (the new
+25-check history suite included).
+
 ## 1.3.0-beta.1 - 2026-12-03 (beta channel)
 
 **The second 1.3.0 item: per-workspace user-agent override.** Workspace
