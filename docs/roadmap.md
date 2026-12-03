@@ -37,11 +37,16 @@ v1.1.0 release was retired with it); the beta channel moves on to the
   the number keys. Guest pages can open both palettes now (Ctrl+K
   never fired inside pages before this)
 
+- Per-workspace user-agent override (shipped, v1.3.0-beta.1): an optional
+  browser identity string per workspace - sites see it instead of
+  Pigeonhole's Chromium signature. Applies live (the open tab reloads and
+  the next navigation carries it), resets to the default with one click,
+  and touches nothing else about the isolation model.
+
 ## Later
 
 - Per-workspace history management (search + clear ranges)
 - Light theme
-- Optional per-workspace user-agent override
 
 ## Not planned
 

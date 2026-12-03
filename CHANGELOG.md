@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.0-beta.1 - 2026-12-03 (beta channel)
+
+**The second 1.3.0 item: per-workspace user-agent override.** Workspace
+settings gains a User agent section - paste a different browser identity
+string and every page in that workspace sends it instead of Pigeonhole's
+Chromium signature (handy when a provider distrusts unusual browsers);
+clear it, or hit Reset to default, to return to the stock identity. The
+override applies live: the open tab reloads and the new identity is sent
+from the very next navigation, while cookies, storage and every other
+isolation layer stay untouched. Values are capped at 500 characters,
+control characters stripped, and non-strings are rejected loudly. Ten E2E
+suites green - 232 checks (the new 21-check user-agent suite included).
+
 ## 1.2.0-beta.10 - 2026-12-02 (beta channel)
 
 **The "past 9, from the keyboard" release - the 1.3.0 line opens.** First

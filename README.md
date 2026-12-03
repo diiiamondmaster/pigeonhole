@@ -216,9 +216,11 @@ re-downloads.
   page automatically, the sidebar shows per-workspace route status dots,
   the vault can export and import, and workspaces sharing one exit are
   flagged. See [CHANGELOG.md](CHANGELOG.md).
-- Next (1.3.0, on the beta channel): workspace-level history management,
-  light theme, quick switcher for many workspaces - see
-  [docs/roadmap.md](docs/roadmap.md).
+- **1.3.0 in progress on the beta channel:** the quick switcher shipped
+  first (`Ctrl+P` for more than nine workspaces) and per-workspace
+  user-agent override next (Workspace settings -> User agent) - each
+  workspace can send its own browser identity string. Still coming:
+  history management, light theme. See [docs/roadmap.md](docs/roadmap.md).
 
 ## For developers
 
