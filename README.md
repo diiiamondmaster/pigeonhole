@@ -216,11 +216,13 @@ re-downloads.
   page automatically, the sidebar shows per-workspace route status dots,
   the vault can export and import, and workspaces sharing one exit are
   flagged. See [CHANGELOG.md](CHANGELOG.md).
-- **1.3.0 in progress on the beta channel:** the quick switcher shipped
-  first (`Ctrl+P` for more than nine workspaces), then per-workspace
-  user-agent override (Workspace settings -> User agent) and per-workspace
-  history management (`Ctrl+H`: search, per-entry delete, confirmed range
-  clears). Still coming: light theme. See [docs/roadmap.md](docs/roadmap.md).
+- **1.3.0 feature-complete on the beta channel:** the quick switcher
+  shipped first (`Ctrl+P` for more than nine workspaces), then
+  per-workspace user-agent override (Workspace settings -> User agent),
+  per-workspace history management (`Ctrl+H`: search, per-entry delete,
+  confirmed range clears) and a light theme (Settings -> Appearance ->
+  Color scheme: System / Dark / Light, live OS following). See
+  [docs/roadmap.md](docs/roadmap.md).
 
 ## For developers
 

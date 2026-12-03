@@ -28,7 +28,7 @@ The 1.2 line is feature-complete and promoted to stable as v1.2.0 (the
 v1.1.0 release was retired with it); the beta channel moves on to the
 1.3.0 line.
 
-## The 1.3.0 line (in progress, on the beta channel)
+## The 1.3.0 line (feature-complete, on the beta channel)
 
 - Workspaces > 9 (shipped first, v1.2.0-beta.10): a `Ctrl+P` quick
   switcher - a type-to-filter palette of every workspace with numbered
@@ -50,9 +50,17 @@ v1.1.0 release was retired with it); the beta channel moves on to the
   (Last hour / 24 hours / 7 days / Everything). Clicking an entry reopens
   the page in its workspace; the address-bar suggestions stay in sync.
 
+- Light theme (shipped, v1.3.0-beta.3): Settings > Appearance > Color
+  scheme picks System / Dark / Light. System follows the OS and flips
+  live; Dark stays the default so existing users see no change until they
+  opt in. The whole chrome follows - sidebar, modals, dock panels, the
+  new tab page and error pages included - while web pages themselves are
+  never recolored. The 1.3.0 line is feature-complete.
+
 ## Later
 
-- Light theme
+- Nothing currently queued - the next line opens after the 1.3.0 promotion
+  to stable.
 
 ## Not planned
 

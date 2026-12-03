@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.3.0-beta.3 - 2026-12-03 (beta channel)
+
+**The fourth and last planned 1.3.0 item: a light theme.** Settings →
+Appearance → Color scheme picks System, Dark or Light. System follows
+your OS and flips live, mid-session. Dark stays the default, so nothing
+changes for existing users until they opt in. The light mode re-tunes
+the whole design system - warm paper surfaces, a darkened amber accent
+for contrast, lighter shadows, and per-workspace tiles that keep their
+hue on light backgrounds. Every previously hardcoded color moved into
+custom properties, so modals, dock panels, the sidebar, scrollbars, the
+new tab page and even the offline error page all follow the setting (the
+chrome appends the theme to error-page URLs and the new tab page gets it
+injected at serve time). Pages on the web are never recolored. Twelve
+E2E suites green - 277 checks (the new 20-check theme suite included).
+
 ## 1.3.0-beta.2 - 2026-12-03 (beta channel)
 
 **The third 1.3.0 item: per-workspace history management.** The clock
