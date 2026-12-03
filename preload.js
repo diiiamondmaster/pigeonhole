@@ -59,7 +59,12 @@ contextBridge.exposeInMainWorld('pigeonhole', {
     health: () => invoke('ph:pool-health')
   },
   tabs: { save: (wsId, tabs) => invoke('ph:tabs-save', wsId, tabs) },
-  history: { add: (wsId, entry) => invoke('ph:history-add', wsId, entry) },
+  history: {
+    add: (wsId, entry) => invoke('ph:history-add', wsId, entry),
+    get: (wsId) => invoke('ph:history-get', wsId),
+    remove: (wsId, entry) => invoke('ph:history-delete', wsId, entry),
+    clear: (wsId, range) => invoke('ph:history-clear', wsId, range)
+  },
   backups: {
     open: (wsId, name) => invoke('ph:ws-open-backup', wsId, name),
     rescan: () => invoke('ph:backups-rescan')

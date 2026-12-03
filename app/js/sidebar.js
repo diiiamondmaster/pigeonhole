@@ -11,6 +11,7 @@ import { bus, PH } from './state.js';
 import * as Tabs from './tabs.js';
 import { openWizard } from './wizard.js';
 import { wsSettingsModal, confirmModal, openModal } from './modals.js';
+import { historyModal } from './history.js';
 import { toast } from './toasts.js';
 
 // recency trail: most recently used first. The active workspace sits at the
@@ -443,6 +444,7 @@ function tileMenu(e, w) {
   showMenu(e.clientX, e.clientY, [
     { label: 'Open workspace', icon: 'arrowR', kbd: `Alt+${w.num <= 9 ? w.num : ''}`, action: () => Tabs.switchWorkspace(w.id) },
     { label: 'Set up email…', icon: 'mail', action: () => { Tabs.switchWorkspace(w.id); openWizard(w.id); } },
+    { label: 'History…', icon: 'history', action: () => historyModal(w.id) },
     { sep: true },
     { label: i > 0 ? 'Move up in the list' : 'Move up in the list', icon: 'chevL', disabled: i <= 0, action: () => moveWs(w.id, -1) },
     { label: 'Move down in the list', icon: 'chevR', disabled: i >= n - 1, action: () => moveWs(w.id, 1) },

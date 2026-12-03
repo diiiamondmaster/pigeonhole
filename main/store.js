@@ -406,18 +406,56 @@ class Store {
     this.save();
   }
   getTabs(wsId) { return this.state.tabs[wsId] || []; }
-  addHistory(wsId, { url, title }) {
+  addHistory(wsId, { url, title, at }) {
     if (!this.getWorkspace(wsId)) return;
     if (!/^https?:/i.test(url || '')) return;
     const h = this.state.history[wsId] = this.state.history[wsId] || [];
     const last = h[h.length - 1];
     if (last && last.url === url) { last.title = title || last.title; return; }
-    h.push({ url, title: String(title || ''), at: Date.now() });
+    // an explicit timestamp is allowed (LAN sync replays, tests) but it is
+    // sanitized: nothing before the epoch, nothing more than a minute ahead
+    const stamp = Number.isFinite(Number(at))
+      ? Math.min(Math.max(0, Number(at)), Date.now() + 60000)
+      : Date.now();
+    h.push({ url, title: String(title || ''), at: stamp });
     if (h.length > 400) h.splice(0, h.length - 400);
     this.touchWs(wsId);
     this.save();
   }
   getHistory(wsId) { return (this.state.history[wsId] || []).slice(-40).reverse(); }
+  // the full per-workspace list (up to the 400-entry cap), newest first -
+  // the history manager renders and filters this client-side
+  getFullHistory(wsId) { return (this.state.history[wsId] || []).slice().reverse(); }
+  deleteHistoryEntry(wsId, { url, at } = {}) {
+    if (!this.getWorkspace(wsId)) return 0;
+    const h = this.state.history[wsId] || [];
+    const i = h.findIndex(e => e.url === url && e.at === at);
+    if (i < 0) return 0;
+    h.splice(i, 1);
+    this.touchWs(wsId);
+    this.save();
+    return 1;
+  }
+  // clearHistoryRange removes everything newer than the range cutoff;
+  // 'hour' | 'day' | 'week' | 'all' - returns how many entries went away
+  clearHistoryRange(wsId, range) {
+    if (!this.getWorkspace(wsId)) return 0;
+    const h = this.state.history[wsId] || [];
+    if (!h.length) return 0;
+    let removed = 0;
+    if (range === 'all') { removed = h.length; this.state.history[wsId] = []; }
+    else {
+      const ms = { hour: 3600e3, day: 86400e3, week: 7 * 86400e3 }[range];
+      if (!ms) throw new Error('bad range');
+      const cutoff = Date.now() - ms;
+      const keep = h.filter(e => e.at < cutoff);
+      removed = h.length - keep.length;
+      this.state.history[wsId] = keep;
+    }
+    this.touchWs(wsId);
+    this.save();
+    return removed;
+  }
 
   // ---------- settings ----------
   setSettings(patch) {

@@ -373,9 +373,27 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     if (!WS_ID.test(wsId || '')) throw bad('bad id');
     if (entry && isHttpUrl(entry.url)) {
       // titles come from web pages - keep them from smuggling markup into the NTP
-      store.addHistory(wsId, { url: entry.url, title: str(entry.title, 200).replace(/[<>]/g, '') });
+      store.addHistory(wsId, { url: entry.url, title: str(entry.title, 200).replace(/[<>]/g, ''), at: entry.at });
     }
     return true;
+  });
+
+  // history manager (1.3.0): full list, per-entry delete, range clears
+  ipcMain.handle('ph:history-get', (_e, wsId) => {
+    if (!WS_ID.test(wsId || '')) throw bad('bad id');
+    return store.getFullHistory(wsId);
+  });
+
+  ipcMain.handle('ph:history-delete', (_e, wsId, entry) => {
+    if (!WS_ID.test(wsId || '')) throw bad('bad id');
+    if (!entry || !isHttpUrl(entry.url)) throw bad('bad entry');
+    return { removed: store.deleteHistoryEntry(wsId, { url: String(entry.url).slice(0, 2048), at: Number(entry.at) }) };
+  });
+
+  ipcMain.handle('ph:history-clear', (_e, wsId, range) => {
+    if (!WS_ID.test(wsId || '')) throw bad('bad id');
+    if (!['hour', 'day', 'week', 'all'].includes(range)) throw bad('bad range');
+    return { removed: store.clearHistoryRange(wsId, range) };
   });
 
   // ---------- settings ----------

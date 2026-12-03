@@ -10,6 +10,7 @@ import { initToolbar, syncAddr, syncNav, toggleFind } from './toolbar.js';
 import { initIdentity, syncFillBtn } from './identity.js';
 import { initVault, openVault, closeVault } from './vault.js';
 import { settingsModal, wsSettingsModal } from './modals.js';
+import { historyModal } from './history.js';
 import { toast, downloadToast } from './toasts.js';
 import { closeWizard } from './wizard.js';
 import { handleUpdateEvent, checkUpdates } from './updates.js';
@@ -379,6 +380,7 @@ export function runAction(action, extra = {}) {
     case 'new-workspace': newWorkspace(); break;
     case 'tab-switcher': openSwitcher(); break;
     case 'ws-switcher': openWsSwitcher(); break;
+    case 'history': historyModal(wsId); break;
     case 'cycle-ws': cycleWorkspace(1); break;
     case 'cycle-ws-back': cycleWorkspace(-1); break;
     case 'undo-close': { const r = Tabs.undoClose(wsId); if (!r) toast({ title: 'Nothing to reopen', sub: 'No recently closed tab in this workspace.', type: 'info', ic: 'info', timeout: 2500 }); break; }
@@ -425,6 +427,7 @@ function onChromeKey(e) {
   else if (c && !a && k === 'f') { e.preventDefault(); runAction('find'); }
   else if (c && !a && k === 'k') { e.preventDefault(); runAction('tab-switcher'); }
   else if (c && !a && k === 'p') { e.preventDefault(); runAction('ws-switcher'); }
+  else if (c && !a && k === 'h') { e.preventDefault(); runAction('history'); }
   else if (c && s && k === 't') { e.preventDefault(); runAction('undo-close'); }
   else if (c && s && k === 'l') { e.preventDefault(); runAction('lock'); }
   else if (c && s && k === 'n') { e.preventDefault(); runAction('new-workspace'); }
@@ -449,11 +452,13 @@ function onChromeKey(e) {
 
 // top bar buttons
 qs('#vaultBtn').innerHTML = icon('key', 17);
+qs('#historyBtn').innerHTML = icon('history', 16);
 qs('#settingsBtn').innerHTML = icon('gear', 17);
 qs('#shieldBtn').innerHTML = icon('shield', 17) + '<span class="count-badge hidden"></span>';
 qs('#extBtn').innerHTML = icon('puzzle', 17);
 qs('#fsBtn').innerHTML = icon('expand', 16);
 qs('#vaultBtn').addEventListener('click', () => runAction('vault'));
+qs('#historyBtn').addEventListener('click', () => runAction('history'));
 qs('#settingsBtn').addEventListener('click', () => settingsModal());
 qs('#fsBtn').addEventListener('click', () => runAction('fullscreen'));
 qs('#logoBtn')?.addEventListener('click', () => settingsModal('about'));
