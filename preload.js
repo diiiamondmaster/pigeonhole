@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('pigeonhole', {
     setHue: (wsId, hue) => invoke('ph:ws-set-hue', wsId, hue),
     setProxy: (wsId, cfg) => invoke('ph:ws-set-proxy', wsId, cfg),
     setProxyMode: (wsId, mode, region) => invoke('ph:ws-proxy-mode', wsId, mode, region),
+    setUserAgent: (wsId, ua) => invoke('ph:ws-set-useragent', wsId, ua),
     testProxy: (wsId, url) => invoke('ph:ws-test-proxy', wsId, url),
     clearData: (wsId) => invoke('ph:ws-clear-data', wsId),
     setGroup: (wsId, group) => invoke('ph:ws-set-group', wsId, group)

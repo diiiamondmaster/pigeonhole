@@ -255,6 +255,18 @@ function handleEvent({ type, payload }) {
     // reloads under the user's cursor.
     if (payload.wsId && payload.wsId === S.getActiveWsId() && payload.reload !== false) Tabs.reload(payload.wsId);
     S.refresh().then(() => { renderTopbar(); renderStatusbar(); });
+  } else if (type === 'ua-applied') {
+    // this workspace's browser identity changed live. A session-level UA
+    // change alone does not reach guests that already exist, so the resolved
+    // identity (override or the default) is stamped onto every live webview
+    // of the workspace first - then the open tab reloads and the new identity
+    // is sent from the very next navigation.
+    try {
+      const c = Tabs.containerFor(payload.wsId);
+      if (c && payload.userAgent) for (const wv of c.views.values()) wv.setUserAgent(payload.userAgent);
+    } catch { }
+    if (payload.wsId && payload.wsId === S.getActiveWsId()) Tabs.reload(payload.wsId);
+    S.refresh();
   } else if (type === 'pool-rotation') {
     // the supervisor swapped this workspace's exit on its own
     S.refresh().then(() => { renderTopbar(); renderStatusbar(); });

@@ -195,6 +195,25 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     return saved;
   });
 
+  // ---------- per-workspace user agent ----------
+  // Saves the override (empty string = back to the default identity) and
+  // stamps it onto the live session right away - workspaces without a session
+  // yet pick the setting up when their webview first attaches. The renderer
+  // reloads the open tab on 'ua-applied' so the new identity is sent from the
+  // very next navigation.
+  ipcMain.handle('ph:ws-set-useragent', (_e, wsId, ua) => {
+    if (!WS_ID.test(wsId || '')) throw bad('bad id');
+    if (!store.getWorkspace(wsId)) throw bad('no such workspace');
+    if (ua !== null && ua !== undefined && typeof ua !== 'string') throw bad('user agent must be a string');
+    const saved = store.setUserAgent(wsId, ua || '');
+    try {
+      session.fromPartition('persist:' + wsId).setUserAgent(saved || app.userAgentFallback);
+    } catch { }
+    send('state-changed', { reason: 'ws-useragent', wsId });
+    send('ua-applied', { wsId, userAgent: saved || app.userAgentFallback });
+    return saved;
+  });
+
   // Exit-IP test: fetches an IP echo service THROUGH the workspace's own
   // session, so the answer proves which exit the traffic really takes.
   // Default service is api.ipify.org; the sandbox tests pass a local URL.

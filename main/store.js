@@ -51,7 +51,7 @@ function defaultState() {
     settings: { ...DEFAULT_SETTINGS },
     ui: { sidebarCollapsed: false, activeWsId: null },
     nextWsNum: 1,
-    workspaces: [],             // {id,num,name,hue,identity,accounts,quickLinks,proxy,backups,createdAt,updatedAt,group}
+    workspaces: [],             // {id,num,name,hue,identity,accounts,quickLinks,proxy,backups,createdAt,updatedAt,group,userAgent}
     tabs: {},                   // wsId -> [{id,url,title,active,favicon,pinned}]
     history: {},                // wsId -> [{url,title,at}]
     // cross-device sync metadata (beta.7): every mutation stamps updatedAt,
@@ -92,7 +92,7 @@ class Store {
           if (!this.state.history) this.state.history = {};
           // normalize entries so one malformed record cannot brick boot
           this.state.workspaces = this.state.workspaces.filter(w => w && typeof w === 'object' && typeof w.id === 'string')
-            .map(w => ({ ...w, accounts: Array.isArray(w.accounts) ? w.accounts : [], quickLinks: Array.isArray(w.quickLinks) ? w.quickLinks : [], proxy: w.proxy && typeof w.proxy === 'object' ? w.proxy : null, backups: Array.isArray(w.backups) ? w.backups : [], disposable: undefined }));
+            .map(w => ({ ...w, accounts: Array.isArray(w.accounts) ? w.accounts : [], quickLinks: Array.isArray(w.quickLinks) ? w.quickLinks : [], proxy: w.proxy && typeof w.proxy === 'object' ? w.proxy : null, backups: Array.isArray(w.backups) ? w.backups : [], userAgent: typeof w.userAgent === 'string' ? w.userAgent.slice(0, 500) : '', disposable: undefined }));
           for (const w of this.state.workspaces) {
             if (!Array.isArray(this.state.tabs[w.id])) this.state.tabs[w.id] = [];
             if (!Array.isArray(this.state.history[w.id])) this.state.history[w.id] = [];
@@ -189,6 +189,7 @@ class Store {
       accounts: [],      // [{origin,email,password(secret),title,createdAt,updatedAt}]
       quickLinks: [],
       proxy: null,       // {enabled,scheme,host,port,username,password(secret),bypass}
+      userAgent: '',     // optional per-workspace User-Agent override ('' = default identity)
       group: null,       // sidebar group label (beta.7)
       createdAt: Date.now(),
       updatedAt: Date.now()   // sync clock: mutations bump this (LWW per workspace)
@@ -249,6 +250,21 @@ class Store {
       country: p.country || '', latencyMs: p.latencyMs || 0,
       prefRegion: p.prefRegion || 'any'
     };
+  }
+
+  // ---------- per-workspace user agent ----------
+  // ua: the raw string to send as this workspace's browser identity. '' (or
+  // null) clears the override - the workspace falls back to Pigeonhole's
+  // default Chromium signature. Control characters never survive: a User-
+  // Agent header cannot contain them anyway.
+  setUserAgent(wsId, ua) {
+    const ws = this.getWorkspace(wsId);
+    if (!ws) return null;
+    const clean = String(ua ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 500);
+    ws.userAgent = clean;
+    this.touchWs(wsId);
+    this.save();
+    return clean;
   }
 
   deleteWorkspace(id) {
@@ -469,6 +485,7 @@ class Store {
         accountCount: w.accounts.length,
         quickLinks: w.quickLinks || [],
         proxy: this.sanitizeProxy(w.proxy),
+        userAgent: typeof w.userAgent === 'string' ? w.userAgent : '',
         group: w.group || null,
         updatedAt: w.updatedAt || w.createdAt || 0,
         createdAt: w.createdAt

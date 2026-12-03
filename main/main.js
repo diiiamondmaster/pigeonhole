@@ -77,6 +77,20 @@ function isGuestOf(wc) {
   try { return wc.getType() === 'webview'; } catch { return false; }
 }
 
+// per-workspace user-agent override (1.3.0): an empty/missing field keeps the
+// default Chromium identity, a saved string is stamped onto the session so
+// every request in this workspace sends it.
+function applyWorkspaceUserAgent(ses, wsId, wc) {
+  if (!wsId || !ses) return;
+  const ua = (store.getWorkspace(wsId) || {}).userAgent;
+  if (typeof ua === 'string' && ua) {
+    ses.setUserAgent(ua);
+    if (wc) wc.setUserAgent(ua);   // session.setUserAgent skips existing contents
+  } else if (wc) {
+    wc.setUserAgent(app.userAgentFallback);   // clean slate: an override may have been cleared live
+  }
+}
+
 function sessionForPartition(partition) {
   const ses = session.fromPartition(partition);
   attachProtocolToSession(ses);
@@ -84,6 +98,7 @@ function sessionForPartition(partition) {
   const wsId = partition.startsWith('persist:ws-') ? partition.slice('persist:'.length) : null;
   extensions.applyToSession(ses, wsId);   // built-in extension wiring (spell check, tracker shield)
   try { permissions.attach(ses); } catch { }
+  try { applyWorkspaceUserAgent(ses, wsId); } catch { }   // per-workspace UA override
   return ses;
 }
 
@@ -104,6 +119,7 @@ app.on('web-contents-created', (_ev, wc) => {
       extensions.applyToSession(ses, wsId);
       try { permissions.attach(ses); } catch { }
       try { traffic.hook(wsId); } catch { }
+      try { applyWorkspaceUserAgent(ses, wsId, wc); } catch { }   // per-workspace UA override (guest contents already exist)
     }
   } catch { }
 
