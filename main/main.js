@@ -2,7 +2,7 @@
 // One window. Every workspace is an isolated Chromium session (its own partition:
 // cookies, cache, storage). This process owns the store, IPC, menus, downloads,
 // the internal pigeonhole:// protocol and the screenshot harness used in dev.
-const { app, BrowserWindow, protocol, session, shell } = require('electron');
+const { app, BrowserWindow, protocol, session, shell, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -181,12 +181,16 @@ function mapShortcut(input) {
 }
 
 function createWindow() {
+  // boot background follows the theme setting (default 'dark' keeps today's look);
+  // a light-themed boot must not flash dark first
+  const themePref = store.getSettings().theme;
+  const bootDark = themePref === 'system' ? nativeTheme.shouldUseDarkColors : themePref !== 'light';
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 840,
     minWidth: 980,
     minHeight: 620,
-    backgroundColor: '#14171c',
+    backgroundColor: bootDark ? '#14171c' : '#f4f3f0',
     title: 'Pigeonhole',
     show: false,
     webPreferences: {

@@ -2,7 +2,7 @@
 // Inputs are validated (workspace ids must match a strict pattern, URLs must be
 // http(s), strings are length-capped) and secrets never travel to the renderer
 // except through the explicit vault-secret channels.
-const { ipcMain, dialog, shell, app, session, net } = require('electron');
+const { ipcMain, dialog, shell, app, session, net, nativeTheme } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -16,6 +16,20 @@ const applock = require('./applock');
 const traffic = require('./traffic');
 
 const WS_ID = /^[a-zA-Z0-9-]{1,40}$/;
+
+// ---- theme (1.3.0): one resolver for every main-process consumer ----
+// The chrome renderer resolves 'system' itself via matchMedia; the main
+// process needs the same answer for the window background (no white/dark
+// flash on boot or on an OS theme flip while running).
+const THEME_BG = { dark: '#14171c', light: '#f4f3f0' };
+function resolveTheme(pref) {
+  if (pref === 'system') return nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+  return pref === 'light' ? 'light' : 'dark';
+}
+function applyWindowTheme(win, pref) {
+  if (!win || win.isDestroyed()) return;
+  try { win.setBackgroundColor(THEME_BG[resolveTheme(pref)]); } catch { /* older Electron or closing */ }
+}
 
 function bad(reason) { const e = new Error(reason); e.invalidInput = true; return e; }
 const str = (v, max = 400) => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -416,12 +430,21 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     if (typeof patch.downloadsDir === 'string') out.downloadsDir = str(patch.downloadsDir, 500);
     if (typeof patch.uiScale === 'string') out.uiScale = ['compact', 'normal', 'large'].includes(patch.uiScale) ? patch.uiScale : 'normal';
     if (typeof patch.tileSize === 'string') out.tileSize = ['small', 'normal', 'large'].includes(patch.tileSize) ? patch.tileSize : 'normal';
+    if (typeof patch.theme === 'string') out.theme = ['system', 'dark', 'light'].includes(patch.theme) ? patch.theme : 'dark';
     if (patch.wsAnim != null) out.wsAnim = !!patch.wsAnim;
     if (typeof patch.adshieldLevel === 'string') out.adshieldLevel = ['basic', 'standard', 'strict'].includes(patch.adshieldLevel) ? patch.adshieldLevel : 'standard';
     if (patch.poolAutoNewWorkspaces != null) out.poolAutoNewWorkspaces = !!patch.poolAutoNewWorkspaces;
     const saved = store.setSettings(out);
+    applyWindowTheme(getWindow(), saved.theme);   // keep the window bg in sync (no flash on next boot)
     send('state-changed', { reason: 'settings' });
     return saved;
+  });
+
+  // OS theme flipped while running: in 'system' mode the window bg follows.
+  // The chrome re-resolves via its own matchMedia listener; nothing to send.
+  nativeTheme.on('updated', () => {
+    const pref = store.getSettings().theme;
+    if (pref === 'system') applyWindowTheme(getWindow(), 'system');
   });
 
   ipcMain.handle('ph:settings-set-shared-password', (_e, pw) => {

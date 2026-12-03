@@ -11,12 +11,20 @@
     --accent: #f2b155; --accent-strong: #f7c474; --accent-dim: rgba(242,177,85,0.13); --accent-line: rgba(242,177,85,0.45);
     --font: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
   }
+  /* light theme: injected by the protocol handler via __NTP_DATA__.theme */
+  :root[data-theme="light"] {
+    --bg: #f4f3f0; --surface: #fbfaf8; --surface-2: #f0eeea; --surface-3: #e5e2dc;
+    --border: rgba(0,0,0,0.10); --border-strong: rgba(0,0,0,0.20);
+    --text: #26282c; --text-dim: #5d6470; --text-faint: #8b919b;
+    --accent: #b07a1a; --accent-strong: #96620c; --accent-dim: rgba(176,122,26,0.12); --accent-line: rgba(176,122,26,0.45);
+  }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
     font: 13px/1.5 var(--font); color: var(--text);
-    background: radial-gradient(1200px 500px at 50% -10%, #1a1f27 0%, var(--bg) 55%);
+    background: radial-gradient(1200px 500px at 50% -10%, var(--glow, #1a1f27) 0%, var(--bg) 55%);
     min-height: 100vh; user-select: none;
   }
+  :root[data-theme="light"] { --glow: #e9e4d9; }
   .wrap { max-width: 620px; margin: 0 auto; padding: 6.5vh 24px 40px; text-align: center; }
   .mark { color: var(--accent); display: inline-flex; margin-bottom: 14px; }
   h1 { font-size: 30px; font-weight: 650; letter-spacing: 0.01em; }
@@ -26,10 +34,11 @@
   .idline .mail { color: var(--accent-strong); font-weight: 600; }
   .idline.setup { cursor: pointer; border-color: var(--accent-line); background: var(--accent-dim); color: var(--accent-strong); font-weight: 600; }
   .idline.setup:hover { background: rgba(242,177,85,0.2); }
+  :root[data-theme="light"] .idline.setup:hover { background: rgba(176,122,26,0.18); }
 
   .search { margin: 26px auto 8px; position: relative; }
   .search input {
-    width: 100%; height: 44px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.15);
+    width: 100%; height: 44px; border-radius: 999px; border: 1px solid var(--border-strong);
     background: var(--surface); color: var(--text); font: 14px var(--font); padding: 0 18px 0 44px;
     outline: none; transition: border-color .12s, box-shadow .12s;
   }
@@ -58,7 +67,8 @@
   .row .u { color: var(--text-faint); font-size: 11px; margin-left: auto; white-space: nowrap; }
   .row .g { color: var(--text-faint); display: inline-flex; }
   .empty { color: var(--text-faint); font-size: 12px; text-align: center; padding: 10px 0; }
-  .footnote { margin-top: 30px; color: #9199a4; font-size: 11px; }
+  .footnote { margin-top: 30px; color: var(--foot, #9199a4); font-size: 11px; }
+  :root[data-theme="light"] { --foot: #6d737c; }
   .footnote b { color: var(--text-dim); font-weight: 600; }
   svg { pointer-events: none; }
 </style>
@@ -83,6 +93,9 @@
 
 <script>
 const DATA = "__NTP_DATA__";
+
+// theme first, before anything paints
+if (DATA.theme) document.documentElement.dataset.theme = DATA.theme;
 
 const LOGO = '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7.5" height="7.5" rx="2"/><rect x="13" y="3.5" width="7.5" height="7.5" rx="2"/><rect x="3.5" y="13" width="7.5" height="7.5" rx="2"/><rect x="13" y="13" width="7.5" height="7.5" rx="2" fill="currentColor" stroke="none"/></svg>';
 const SEARCH_IC = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="16.2" y1="16.2" x2="21" y2="21"/></svg>';

@@ -39,6 +39,7 @@ const DEFAULT_SETTINGS = {
   },
   uiScale: 'normal',             // compact | normal | large  (whole chrome zoom)
   tileSize: 'normal',            // small | normal | large     (sidebar workspace tiles)
+  theme: 'dark',                 // system | dark | light      (chrome + internal pages; 1.3.0)
   wsAnim: true,                  // fading switch trail on workspace tiles
   poolAutoNewWorkspaces: true,  // free pool: route new workspaces automatically
   vaultEncrypted: false,
@@ -86,6 +87,7 @@ class Store {
           };
           this.state.settings.uiScale = ['compact', 'normal', 'large'].includes(raw.settings?.uiScale) ? raw.settings.uiScale : 'normal';
           this.state.settings.tileSize = ['small', 'normal', 'large'].includes(raw.settings?.tileSize) ? raw.settings.tileSize : 'normal';
+          this.state.settings.theme = ['system', 'dark', 'light'].includes(raw.settings?.theme) ? raw.settings.theme : 'dark';
           this.state.settings.wsAnim = raw.settings?.wsAnim === undefined ? true : !!raw.settings.wsAnim;
           if (!this.state.ui) this.state.ui = defaultState().ui;
           if (!this.state.tabs) this.state.tabs = {};
@@ -461,7 +463,7 @@ class Store {
   setSettings(patch) {
     const allowed = ['searchEngine', 'identityMode', 'identityBase', 'identityPadding', 'identityStart',
       'pwLength', 'pwSymbols', 'autoFillOnLoad', 'autoDetectSuccess', 'betaUpdates', 'downloadsDir',
-      'uiScale', 'tileSize', 'wsAnim'];
+      'uiScale', 'tileSize', 'theme', 'wsAnim'];
     for (const k of allowed) {
       if (k in patch) this.state.settings[k] = patch[k];
     }
@@ -479,7 +481,7 @@ class Store {
       identityPadding: s.identityPadding, identityStart: s.identityStart, pwLength: s.pwLength,
       pwSymbols: s.pwSymbols, autoFillOnLoad: s.autoFillOnLoad, autoDetectSuccess: s.autoDetectSuccess,
       betaUpdates: !!s.betaUpdates, vaultEncrypted: s.vaultEncrypted, downloadsDir: s.downloadsDir, hasSharedPassword: !!s.sharedPassword,
-      uiScale: s.uiScale, tileSize: s.tileSize, wsAnim: !!s.wsAnim,
+      uiScale: s.uiScale, tileSize: s.tileSize, wsAnim: !!s.wsAnim, theme: s.theme || 'dark',
       adshield: { level: s.adshield.level, sites: { ...s.adshield.sites } }
     };
   }

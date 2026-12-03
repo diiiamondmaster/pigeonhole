@@ -261,7 +261,8 @@ function buildWebview(wsId, tab) {
     const showErrorPage = () => {
       const target = e.validatedURL || tab.url || safeUrl(wv);
       tab.lastError = { code: e.errorCode, desc: e.errorDescription };
-      const q = `pigeonhole://error?code=${encodeURIComponent(e.errorCode)}&desc=${encodeURIComponent(e.errorDescription || '')}&url=${encodeURIComponent(target)}`;
+      const theme = document.documentElement.dataset.theme || 'dark';
+      const q = `pigeonhole://error?code=${encodeURIComponent(e.errorCode)}&desc=${encodeURIComponent(e.errorDescription || '')}&url=${encodeURIComponent(target)}&theme=${theme}`;
       try { wv.loadURL(q); } catch { wv.setAttribute('src', q); }
     };
     // free-pool auto-heal: any NETWORK-flavoured failure on an auto-routed

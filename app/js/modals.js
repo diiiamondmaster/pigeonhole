@@ -357,6 +357,12 @@ export async function settingsModal(activeTab = 'general') {
     },
 
     appearance: () => el('div', {},
+      section('Theme',
+        field('Color scheme',
+          el('div', { class: 'seg' }, [['system', 'System'], ['dark', 'Dark'], ['light', 'Light']].map(([k, l]) =>
+            el('button', { class: st.theme === k ? 'on accent' : '', text: l, onclick: async () => { await PH().settings.set({ theme: k }); await S.refresh(); applyUiFromChrome(); settingsModal('appearance'); } }))),
+          'System follows your OS and flips live. Chrome, sidebar, modals, the new tab page and error pages all follow.'),
+        el('p', { style: { fontSize: '11.5px', color: 'var(--text-faint)', lineHeight: '1.55' }, text: 'Pages on the web are never recolored - only Pigeonhole\u2019s own chrome and internal pages.' })),
       section('Scale',
         field('Interface scale',
           el('div', { class: 'seg' }, [['compact', 'Compact'], ['normal', 'Normal'], ['large', 'Large']].map(([k, l]) =>
@@ -518,8 +524,8 @@ export async function wsSettingsModal(wsId, opts = {}) {
     hues.map(h => el('button', {
       style: {
         width: '30px', height: '30px', borderRadius: '9px', cursor: 'pointer',
-        background: `hsl(${h} 26% 22%)`, border: w.hue === h ? `2px solid hsl(${h} 60% 55%)` : '1px solid var(--border-strong)',
-        boxShadow: w.hue === h ? `0 0 0 3px hsl(${h} 60% 52% / .25)` : 'none'
+        background: `hsl(${h} var(--h-tile-bg-s) var(--h-tile-bg-l))`, border: w.hue === h ? `2px solid hsl(${h} var(--h-tile-active-border-s) var(--h-tile-active-border-l))` : '1px solid var(--border-strong)',
+        boxShadow: w.hue === h ? `0 0 0 3px hsl(${h} var(--h-tile-ring-s) var(--h-tile-ring-l) / .25)` : 'none'
       },
       title: 'Tile colour', onclick: async () => { await PH().workspaces.setHue(w.id, h); await S.refresh(); renderSidebar(); wsSettingsModal(wsId); }
     })));

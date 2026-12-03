@@ -61,6 +61,9 @@ async function boot() {
   initLock();
   initTrafficChip();
   applyUiPrefs();
+  // OS theme flips while running: re-resolve in 'system' mode (applyUiPrefs
+  // reads the media query fresh on every call)
+  matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => applyUiPrefs());
   renderSidebar();
   renderTopbar();
   renderStatusbar();
@@ -87,6 +90,10 @@ async function boot() {
 // ---------- appearance prefs (Settings > Appearance) ----------
 function applyUiPrefs() {
   const st = S.settings();
+  // theme: 'system' follows the OS via matchMedia (live), 'dark'/'light' explicit
+  const lightOS = matchMedia('(prefers-color-scheme: light)').matches;
+  const theme = st.theme === 'system' ? (lightOS ? 'light' : 'dark') : (st.theme === 'light' ? 'light' : 'dark');
+  document.documentElement.dataset.theme = theme;
   // whole-chrome zoom: compact 90% / large 110%
   const factor = ({ compact: 0.9, large: 1.1 })[st.uiScale] || 1;
   document.body.style.zoom = factor !== 1 ? String(factor) : '';
