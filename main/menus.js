@@ -61,6 +61,7 @@ function buildAppMenu(getWindow) {
         S('&Back', 'back', 'Alt+Left'),
         S('&Forward', 'forward', 'Alt+Right'),
         S('&Reload', 'reload', 'CmdOrCtrl+R'),
+        S('Re&load (ignore cache)', 'hard-reload', 'CmdOrCtrl+Shift+R'),
         { type: 'separator' },
         S('Zoom &In', 'zoom-in', 'CmdOrCtrl+Plus'),
         S('Zoom &Out', 'zoom-out', 'CmdOrCtrl+-'),

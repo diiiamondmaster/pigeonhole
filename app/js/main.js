@@ -281,21 +281,36 @@ function handleEvent({ type, payload }) {
     // tabs parked on the error page by the dead exit get their real target
     // reloaded through the new one - rendered pages never reloaded at all
     if (payload.wsId) Tabs.retryFailedTabs(payload.wsId);
-    if (payload.wsId && payload.wsId === S.getActiveWsId()) {
-      const old = payload.old || {};
-      const neu = payload.proxy || {};
-      if (payload.reason === 'dead') {
-        toast({
-          title: 'Exit replaced automatically',
-          sub: `${old.host || 'the old exit'}:${old.port || ''} stopped responding - traffic now leaves via ${neu.host}:${neu.port}${neu.country ? ' (' + neu.country + ')' : ''}. Pages kept working.`,
-          type: 'info', ic: 'globe', timeout: 6000
-        });
-      } else if (payload.reason === 'upgrade') {
-        toast({
-          title: 'Exit upgraded',
-          sub: `Swapped ${old.host || 'the old exit'}:${old.port || ''} for a better verified exit (${neu.host}:${neu.port}${neu.country ? ', ' + neu.country : ''}${neu.latencyMs ? ', ' + neu.latencyMs + ' ms' : ''}). Pages kept working.`,
-          type: 'success', ic: 'globe', timeout: 6000
-        });
+    // EVERY rotation reports, not just the active workspace's (the owner
+    // complaint: background swaps were invisible, so the notifier looked
+    // dead). The toast names the workspace so a background one reads
+    // naturally; the active one keeps the old phrasing.
+    if (payload.wsId) {
+      const w = S.ws(payload.wsId);
+      if (w) {
+        const old = payload.old || {};
+        const neu = payload.proxy || {};
+        const via = `${neu.host}:${neu.port}${neu.country ? ' (' + neu.country + ')' : ''}`;
+        const who = payload.wsId === S.getActiveWsId() ? '' : `Workspace ${w.num}: `;
+        if (payload.reason === 'dead') {
+          toast({
+            title: `${who}Exit replaced automatically`,
+            sub: `${old.host || 'the old exit'}:${old.port || ''} stopped responding - traffic now leaves via ${via}. Pages kept working.`,
+            type: 'info', ic: 'globe', timeout: 6000
+          });
+        } else if (payload.reason === 'blocked') {
+          toast({
+            title: `${who}Exit retired (blocked country)`,
+            sub: `${old.host || 'the old exit'}:${old.port || ''} answers from a blacklisted country - traffic now leaves via ${via}. Pages kept working.`,
+            type: 'info', ic: 'globe', timeout: 6000
+          });
+        } else if (payload.reason === 'upgrade') {
+          toast({
+            title: `${who}Exit upgraded`,
+            sub: `Swapped ${old.host || 'the old exit'}:${old.port || ''} for a better verified exit (${via}${neu.latencyMs ? ', ' + neu.latencyMs + ' ms' : ''}). Pages kept working.`,
+            type: 'success', ic: 'globe', timeout: 6000
+          });
+        }
       }
     }
   } else if (type === 'backup-captured') {
@@ -377,6 +392,7 @@ export function runAction(action, extra = {}) {
     case 'close-tab': { const t = Tabs.currentTab(wsId); if (t) Tabs.closeTab(wsId, t.id); break; }
     case 'focus-address': { const a = qs('#addr'); a.focus(); a.select(); break; }
     case 'reload': Tabs.reload(wsId); break;
+    case 'hard-reload': Tabs.reload(wsId, { hard: true }); break;
     case 'back': Tabs.goBack(wsId); break;
     case 'forward': Tabs.goForward(wsId); break;
     case 'home': Tabs.navigate(wsId, `pigeonhole://newtab?ws=${wsId}`); break;
@@ -430,6 +446,7 @@ function onChromeKey(e) {
   if (c && !a && k === 't') { e.preventDefault(); runAction('new-tab'); }
   else if (c && !a && k === 'w') { e.preventDefault(); runAction('close-tab'); }
   else if (c && !a && k === 'l') { e.preventDefault(); runAction('focus-address'); }
+  else if (c && s && !a && k === 'r' && !inField) { e.preventDefault(); runAction('hard-reload'); }
   else if (c && !a && k === 'r' && !inField) { e.preventDefault(); runAction('reload'); }
   else if (c && !a && k === 'f') { e.preventDefault(); runAction('find'); }
   else if (c && !a && k === 'k') { e.preventDefault(); runAction('tab-switcher'); }
@@ -453,7 +470,7 @@ function onChromeKey(e) {
   else if (a && !c && /^[0-9]$/.test(k)) { e.preventDefault(); runAction('ws-switch', { n: k === '0' ? 10 : Number(k) }); }
   else if (c && e.altKey && k === 'r') { e.preventDefault(); runAction('reader'); }
   else if (c && e.altKey && k === 'p') { e.preventDefault(); runAction('pip'); }
-  else if (!c && !a && k === 'f5' && !inField) { e.preventDefault(); runAction('reload'); }
+  else if (!c && !a && k === 'f5' && !inField) { e.preventDefault(); runAction(s ? 'hard-reload' : 'reload'); }
   else if (!c && !a && k === 'f11') { e.preventDefault(); runAction('fullscreen'); }
 }
 

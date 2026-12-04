@@ -18,7 +18,18 @@ export function initToolbar() {
 
   qs('#backBtn').addEventListener('click', () => Tabs.goBack(S.getActiveWsId()));
   qs('#fwdBtn').addEventListener('click', () => Tabs.goForward(S.getActiveWsId()));
-  qs('#reloadBtn').addEventListener('click', () => Tabs.reload(S.getActiveWsId()));
+  // The reload button always reports a click: the icon spins for a beat so
+  // the button never FEELS dead on a fast/cached reload (the long-standing
+  // "reload button does not work" complaint - the click worked, it was just
+  // invisible). Shift-click = hard reload that bypasses the cache.
+  qs('#reloadBtn').addEventListener('click', (e) => {
+    const btn = qs('#reloadBtn');
+    btn.classList.remove('spin');
+    // restart the CSS animation on a fresh frame
+    requestAnimationFrame(() => btn.classList.add('spin'));
+    setTimeout(() => btn.classList.remove('spin'), 1100);
+    Tabs.reload(S.getActiveWsId(), { hard: !!e.shiftKey });
+  });
   qs('#homeBtn').addEventListener('click', () => Tabs.navigate(S.getActiveWsId(), `pigeonhole://newtab?ws=${S.getActiveWsId()}`));
 
   const addr = qs('#addr');

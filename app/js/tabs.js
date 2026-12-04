@@ -408,10 +408,14 @@ export function goForward(wsId) { try { webviewOf(wsId)?.goForward(); } catch { 
 // Reload the ACTIVE tab. When a failed load parked the tab on the internal
 // error page, a plain reload() would reload the error page itself - exactly
 // the "reload button does nothing" complaint. Parse the failed URL back out
-// and navigate to THAT instead.
-export function reload(wsId) {
+// and navigate to THAT instead. { hard } bypasses the cache
+// (reloadIgnoringCache - Ctrl+Shift+R / Shift+F5 parity). A lazily-suspended
+// tab (its webview was never attached after boot) is attached first, so the
+// button always does something.
+export function reload(wsId, { hard = false } = {}) {
   const t = currentTab(wsId);
-  const wv = webviewOf(wsId, t);
+  let wv = webviewOf(wsId, t);
+  if (!wv && t) { ensureWebviews(wsId); wv = webviewOf(wsId, t); }
   if (!wv || !t) return;
   let cur = '';
   try { cur = wv.getURL() || ''; } catch { }
@@ -423,9 +427,16 @@ export function reload(wsId) {
     render(wsId);
     return;
   }
-  try { wv.reload(); } catch {
+  // immediate visible feedback: the click registers before the guest even
+  // starts navigating (did-start-loading clears it again on the real load)
+  t.loading = true;
+  render(wsId);
+  try {
+    if (hard && typeof wv.reloadIgnoringCache === 'function') wv.reloadIgnoringCache();
+    else wv.reload();
+  } catch {
     // the webview is not interactive yet (still attaching): re-apply src
-    try { wv.setAttribute('src', t.url || NTP(wsId)); } catch { }
+    try { wv.setAttribute('src', errorTarget(t.url) || t.url || NTP(wsId)); } catch { }
   }
 }
 

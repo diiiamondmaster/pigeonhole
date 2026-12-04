@@ -482,6 +482,11 @@ img { -webkit-user-drag: none; }
 .nav-btn:hover { background: var(--surface-2); color: var(--text); }
 .nav-btn:disabled { opacity: 0.35; }
 .nav-btn:disabled:hover { background: none; color: var(--text-dim); }
+/* reload click feedback: the icon spins for a beat so the button never feels
+   dead on a fast/cached reload (1.3.0-beta.7 - the button always worked, the
+   click was just invisible when nothing visibly changed) */
+.nav-btn.spin svg { animation: ph-reload-spin 0.55s linear infinite; }
+@keyframes ph-reload-spin { to { transform: rotate(360deg); } }
 
 .addr-wrap { flex: 1; position: relative; min-width: 120px; margin: 0 6px; }
 .addr {
