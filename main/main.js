@@ -42,6 +42,29 @@ if (process.env.PH_NO_GPU) {
 }
 let mainWindow = null;
 
+// ---- main-process exception safety net (the "A JavaScript error occurred in
+// the main process" dialogs) ----
+// Background network work (proxy-pool probes through hundreds of community
+// exits, the updater's GitHub checks) fails routinely - dead tunnels, resets,
+// TLS aborts. Any of those surfacing as an uncaught error made Electron pop
+// a JS-error dialog at boot or at random, which is noise, not information.
+// The net: log every uncaught exception / rejection to a bounded file next
+// to the user data and keep running. Real startup failures still crash the
+// usual way inside the synchronous boot path - this only intercepts what
+// would otherwise have been a modal complaint about a background task.
+const ERR_LOG_MAX = 64 * 1024;
+function logMainError(kind, e) {
+  try {
+    const file = path.join(app.getPath('userData'), 'pigeonhole-main-errors.log');
+    let prior = '';
+    try { prior = fs.readFileSync(file, 'utf8'); } catch { }
+    const line = `[${new Date().toISOString()}] ${kind}: ${String((e && e.stack) || e).slice(0, 1200)}\n`;
+    fs.writeFileSync(file, (prior.length + line.length > ERR_LOG_MAX ? '' : prior) + line);
+  } catch { /* logging must never itself throw */ }
+}
+process.on('uncaughtException', (e) => { logMainError('uncaughtException', e); });
+process.on('unhandledRejection', (e) => { logMainError('unhandledRejection', e); });
+
 // self-updater: talks to GitHub Releases in the background, reports to the
 // renderer as ph-events (update-available / progress / ready / error).
 // getChannel: the renderer owns the "beta updates" toggle; the store owns
@@ -236,12 +259,14 @@ function mapShortcut(input) {
   if (c && s && !a && k === 't') return { action: 'undo-close' };
   if (c && s && !a && k === 'n') return { action: 'new-workspace' };
   if (c && s && !a && k === 'l') return { action: 'lock' };
+  // hard reload (bypass cache) - Chrome parity for the reload system
+  if (c && s && !a && k === 'r') return { action: 'hard-reload' };
   if (c && !a && k === 't') return { action: 'new-tab' };
   if (c && !a && k === 'w') return { action: 'close-tab' };
   if (c && !a && k === 'l') return { action: 'focus-address' };
   if (c && !a && k === 'r') return { action: 'reload' };
   if (!c && !a && k === 'f11') return { action: 'fullscreen' };
-  if (!c && !a && k === 'f5') return { action: 'reload' };
+  if (!c && !a && k === 'f5') return { action: s ? 'hard-reload' : 'reload' };
   if (c && !a && k === 'f') return { action: 'find' };
   if (c && !a && k === 'k') return { action: 'tab-switcher' };
   if (c && !a && k === 'p') return { action: 'ws-switcher' };

@@ -253,6 +253,9 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
         }, 12000);
         const chunks = [];
         req.on('response', (r) => {
+          // an unlistened response-stream error becomes a main-process dialog
+          // (the exit-IP test rides a workspace proxy: dead tunnels happen)
+          r.on('error', (e) => { if (!settled) { settled = true; clearTimeout(to); reject(e); } });
           r.on('data', (c) => chunks.push(c));
           r.on('end', () => {
             if (settled) return; settled = true; clearTimeout(to);
