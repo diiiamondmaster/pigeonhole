@@ -77,6 +77,27 @@ function isGuestOf(wc) {
   try { return wc.getType() === 'webview'; } catch { return false; }
 }
 
+// Ctrl+wheel zoom capture, injected into every guest page at dom-ready
+// (see the mouse-input parity comment in the guest wiring below). Inert
+// unless the wheel event carries ctrlKey; lets page widgets that handle
+// ctrl+wheel themselves (maps, canvases) keep their own zoom by checking
+// defaultPrevented; the "[ph-zoom]" console line is the renderer -> main
+// signal (guests have no preload/IPC by design).
+const GUEST_WHEEL_ZOOM_SCRIPT = `
+(() => {
+  if (window.__phWheelZoom) return;
+  window.__phWheelZoom = 1;
+  addEventListener('wheel', (ev) => {
+    if (!ev.ctrlKey || ev.defaultPrevented) return;
+    ev.preventDefault();
+    try { console.log('[ph-zoom] ' + (ev.deltaY < 0 ? 'in' : 'out')); } catch { }
+  }, { passive: false });
+})();`;
+
+// one physical wheel notch emits a burst of wheel events (~3-5); merge them
+// into a single zoom step like Chrome does
+const WHEEL_ZOOM_MERGE_MS = 160;
+
 // per-workspace user-agent override (1.3.0): an empty/missing field keeps the
 // default Chromium identity, a saved string is stamped onto the session so
 // every request in this workspace sends it.
@@ -146,6 +167,58 @@ app.on('web-contents-created', (_ev, wc) => {
     if (act && mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('ph-event', { type: 'shortcut', payload: act });
       e.preventDefault();
+    }
+  });
+
+  // mouse-input parity (1.3.0 stabilization):
+  // - Ctrl+wheel zooms the guest page like every real browser. Electron ships
+  //   Chromium's browser-level wheel-zoom gesture disabled, so before this the
+  //   gesture did nothing at all (the keyboard path Ctrl+0 / Ctrl+= / Ctrl+-
+  //   worked, the mouse path was dead - the wheel event just scrolled the
+  //   page). Verified in this codebase (run 11 probe): the gesture arrives as
+  //   a plain wheel event with ctrlKey set AND scrolls the page, webContents
+  //   'zoom-changed' never fires, main-side 'input-event' carries no wheel
+  //   deltas and its preventDefault() is a no-op. So the gesture must be
+  //   captured where it can be cancelled - the page itself:
+  //     * a tiny injected script (dom-ready below) preventDefaults ctrl+wheel
+  //       (stops the scroll; skips events a page widget already handled, so
+  //       e.g. a leaflet map zooms itself instead of double-zooming) and logs
+  //       a "[ph-zoom] in|out" line as the signal channel;
+  //     * the console-message handler here parses the signal and routes the
+  //       zoom through the SAME shortcut pipeline as the keyboard path, so
+  //       the per-tab factor, the persisted value and the UI stay in sync.
+  //       Smooth-wheel bursts are merged by a small rate window (one mouse
+  //       notch emits several wheel events) - wheel-up zooms in, wheel-down
+  //       out (Chrome parity).
+  //   Limitations (documented, Chrome-like enough): top frame only (a
+  //   cross-origin iframe sees its own wheel and the page doesn't zoom), and
+  //   the signal rides the page console (invisible unless devtools is open).
+  // - wheel / click activity feeds the idle lock the same way guest key
+  //   presses do (input-event verified to fire; no deltas needed for this).
+  //   On real desktops the OS idle clock covers every input (the load-bearing
+  //   signal, see applock.js); this matters headless, where the fallback only
+  //   saw keys and scrolling a long article counted as idle. mouseMove is
+  //   deliberately not fed - it fires for every pixel of cursor travel and
+  //   adds nothing the OS clock doesn't already know.
+  wc.on('input-event', (_ev, input) => {
+    if (input.type === 'mouseWheel' || input.type === 'mouseDown') {
+      try { applock.noteActivity(); } catch { }
+    }
+  });
+  wc.on('dom-ready', () => {
+    try { wc.executeJavaScript(GUEST_WHEEL_ZOOM_SCRIPT, false); } catch { }
+  });
+  let lastWheelZoomAt = 0;
+  wc.on('console-message', (...args) => {
+    const text = (args[0] && typeof args[0].message === 'string') ? args[0].message : args[2];
+    if (typeof text !== 'string' || !text.startsWith('[ph-zoom]')) return;
+    const now = Date.now();
+    if (now - lastWheelZoomAt < WHEEL_ZOOM_MERGE_MS) return;   // merge one notch's burst
+    lastWheelZoomAt = now;
+    const dir = text.slice('[ph-zoom]'.length).trim();
+    const action = dir === 'in' ? 'zoom-in' : dir === 'out' ? 'zoom-out' : null;
+    if (action && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('ph-event', { type: 'shortcut', payload: { action } });
     }
   });
 
