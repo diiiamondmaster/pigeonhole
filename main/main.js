@@ -158,6 +158,11 @@ app.on('web-contents-created', (_ev, wc) => {
 function mapShortcut(input) {
   const c = input.control || input.meta, a = input.alt, s = input.shift;
   const k = (input.key || '').toLowerCase();
+  // shifted combos first: plain rules below do not exclude shift, so a
+  // Ctrl+Shift+X would otherwise fall into the unshifted branch
+  if (c && s && !a && k === 't') return { action: 'undo-close' };
+  if (c && s && !a && k === 'n') return { action: 'new-workspace' };
+  if (c && s && !a && k === 'l') return { action: 'lock' };
   if (c && !a && k === 't') return { action: 'new-tab' };
   if (c && !a && k === 'w') return { action: 'close-tab' };
   if (c && !a && k === 'l') return { action: 'focus-address' };
@@ -167,9 +172,16 @@ function mapShortcut(input) {
   if (c && !a && k === 'f') return { action: 'find' };
   if (c && !a && k === 'k') return { action: 'tab-switcher' };
   if (c && !a && k === 'p') return { action: 'ws-switcher' };
+  // 1.3.0: the history manager's own shortcut must work inside pages too
+  // (before this, Ctrl+H only worked while the chrome had focus - every
+  // other advertised key was already mapped here)
+  if (c && !a && k === 'h') return { action: 'history' };
   if (c && a && k === 'i') return { action: 'devtools-guest' };
   if (c && s && k === 'i') return { action: 'devtools' };
   if (c && !a && k === 'tab') return { action: s ? 'prev-tab' : 'next-tab' };
+  // README-shortcuts parity: in-workspace tab cycling is Ctrl+PageUp/PageDown
+  if (c && !a && k === 'pageup') return { action: 'prev-tab' };
+  if (c && !a && k === 'pagedown') return { action: 'next-tab' };
   if (c && !a && k === '0') return { action: 'zoom-reset' };
   if (c && !a && (k === '+' || k === '=')) return { action: 'zoom-in' };
   if (c && !a && k === '-') return { action: 'zoom-out' };
