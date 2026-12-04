@@ -198,6 +198,7 @@ re-downloads.
 | `Ctrl+1`..`Ctrl+9` (or `Alt+1`..`9`) | Jump to that workspace tile |
 | `Ctrl+P` | Workspace quick switcher - filter + switch, covers tiles past 9 |
 | `Ctrl+K` | Search open tabs across all workspaces |
+| `Ctrl+H` | Browsing history for this workspace (search, per-entry delete, clear ranges) |
 | `Ctrl+Shift+T` | Reopen closed tab |
 | `Ctrl+PageUp` / `Ctrl+PageDown` | Next / previous tab (in this workspace) |
 | `Ctrl+Alt+R` / `Ctrl+Alt+P` | Reader view / pop video out |
@@ -206,6 +207,10 @@ re-downloads.
 | `Ctrl+Shift+N` | New workspace |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
 | `Ctrl+Shift+I` | Developer tools |
+
+Every shortcut above also works while focus is inside a web page - the
+one exception is `Ctrl+B`, which pages keep for text-editor bold (it
+hides or shows the sidebar while the shell around the page has focus).
 
 ## Roadmap
 

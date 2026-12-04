@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.3.0-beta.4 - 2026-12-03 (beta channel)
+
+**A stabilization pass over the 1.3.0 line, and it found one real gap:
+the keyboard.** The shortcuts table promised `Ctrl+H`, `Ctrl+Shift+T`,
+`Ctrl+Shift+N`, `Ctrl+Shift+L` and `Ctrl+PageUp`/`Ctrl+PageDown`, but
+inside a web page those keys fell through to the guest - only `Ctrl+K`
+and `Ctrl+P` were mapped on the guest side, so the history manager's own
+shortcut was dead exactly where you spend your time. Guest pages now
+honor the full advertised keyboard surface, matching the keys Chrome
+itself reserves at the browser level; shifted combos are matched before
+their plain counterparts, so `Ctrl+Shift+T` reopens a closed tab instead
+of opening a new one. `Ctrl+B` stays chrome-only on purpose - pages keep
+it for editor bold. The README shortcuts table gains the missing
+`Ctrl+H` row and an honest note about that one shell-only key. Twelve
+E2E suites green - 281 checks (keyboard tripwires added to the history
+and quick-switcher suites).
+
 ## 1.3.0-beta.3 - 2026-12-03 (beta channel)
 
 **The fourth and last planned 1.3.0 item: a light theme.** Settings →
