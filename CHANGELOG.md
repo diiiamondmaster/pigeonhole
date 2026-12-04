@@ -1,5 +1,44 @@
 # Changelog
 
+## 1.3.0-beta.7 - 2026-12-04 (beta channel)
+
+**The owner-reported-bug release: error dialogs, the reload system, the
+exit-status notifier, and Russian exits are gone.** Four fixes, each
+verified end-to-end against a live fake proxy pool:
+
+- **The boot-time / random "A JavaScript error occurred in the main
+  process" dialogs are dead.** The trigger was `net::ERR_TUNNEL_CONNECTION
+  _FAILED` (and friends) from `net.request` response streams that carried
+  no `error` listener - Node re-throws unlistened stream errors into the
+  main process, and Electron answered with a modal complaint. The updater's
+  GitHub checks, the pool's proxy probes and the exit-IP test now settle
+  their promises cleanly, and a last-resort `uncaughtException` /
+  `unhandledRejection` net logs to a bounded `pigeonhole-main-errors.log`
+  beside your data instead of interrupting you. A dead tunnel is a failed
+  probe, not a dialog.
+- **The reload system finally feels (and is) complete.** The button always
+  worked - but a fast or cached reload changed nothing on screen, so it
+  read as dead, and a lazily-suspended tab silently no-opped, and there was
+  no cache-bypassing reload at all. Now the click feeds back (the icon
+  spins, the tab shows its loading state from the very click), suspended
+  tabs are attached before reloading, and **hard reload** arrives:
+  `Ctrl+Shift+R` / `Shift+F5` / the menu's "Reload (ignore cache)" /
+  shift-clicking the button all bypass the cache.
+- **The exit-status notifier reports every swap.** Background workspace
+  rotations were silent before - only the active workspace's swaps spoke.
+  Every automatic replacement, upgrade or retirement now reports, naming
+  the workspace when it is not the one on screen.
+- **Russian exits are banned from the free pool** (owner policy: blocked
+  by most sites, useless in practice). Blacklisted candidates are never
+  probed, never verified, never restored from the pool cache, and an exit
+  already assigned from an earlier build is retired by the supervisor's
+  first sweep and swapped for a clean one - without reloading your pages.
+
+Fourteen E2E suites green - 330 checks (two new suites: the uifix suite
+23 checks - reload button/feedback/hard-reload/trail ladder - and the
+rupool suite 15 checks, driving a live fake pool through the RU ban, the
+tunnel-killer survival and the rotation toasts end-to-end).
+
 ## 1.3.0-beta.6 - 2026-12-04 (beta channel)
 
 **A mouse-input parity pass, and it found a dead gesture: ctrl+wheel

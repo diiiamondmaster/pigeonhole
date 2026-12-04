@@ -122,6 +122,14 @@ so every decision below is made on measured, real-world quality.
   at 35), +18 / +8 for same country / same region as you, and -10 when
   measured throughput falls below ~30 KB/s. Assignments, rotations and
   standbys all order by score.
+- **Country blacklist.** Russian exits are banned (owner policy,
+  2026-12-04: they are blocked by most sites and useless in practice). The
+  blacklist is enforced at every door - admission (a candidate whose geo
+  resolves onto the blacklist is never even probed), the pool cache (old
+  entries never come back), assignment, and the supervisor (an exit that was
+  already assigned from an earlier build is retired on the first sweep and
+  swapped for a clean one, without reloading pages). The list defaults to
+  `RU` and is extensible via `PH_POOL_BLOCK_COUNTRIES`.
 - **Proximity.** Your country is detected once a day by a direct,
   unproxied call (Cloudflare trace or ip-api) and cached to disk - it feeds
   the score and the *Nearby region only* preference; it is never sent

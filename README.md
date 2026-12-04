@@ -28,7 +28,8 @@ adds on top:
   community proxy lists, verifies each candidate with a real content fetch
   (not just a ping - "answers a ping but can't carry a page" proxies are
   filtered out), and hands every workspace its own best exit - ranked by
-  measured latency, reliability, throughput and distance from you.
+  measured latency, reliability, throughput and distance from you. Russian
+  exits are banned outright (blocked by most sites, useless in practice).
   Auto-assigned on workspace creation, watched continuously by a supervisor
   that swaps dead or degraded exits **in the background, without reloading
   your pages**. Prefer your own SOCKS5/HTTP proxy instead? The same Network
@@ -190,6 +191,7 @@ re-downloads.
 | `Ctrl+T` / `Ctrl+W` | New tab / close tab |
 | `Ctrl+L` | Focus the address bar |
 | `Ctrl+R` / `F5` | Reload |
+| `Ctrl+Shift+R` / `Shift+F5` | Hard reload (bypass the cache) |
 | `Alt+Left` / `Alt+Right` | Back / forward |
 | `Alt+Home` | New tab page |
 | `Ctrl+F` | Find in page |
