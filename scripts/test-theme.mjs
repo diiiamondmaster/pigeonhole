@@ -15,6 +15,10 @@
 //   TH14     internal pages are wired: ntp.html + error.html carry light blocks
 //            and read their injected/queried theme; protocol.js injects it
 //   TH15     restoring 'dark' returns every sampled color to the boot values
+//   TH16-19  run-10 light sweep: the beta.4 survivors (drag-ghost shadow, the
+//            danger/success lines + dot glows) all read themed vars now -
+//            computed styles flip with the theme, plus a source tripwire that
+//            every success/danger literal lives on a var declaration
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -230,6 +234,49 @@ async function main() {
   const o = JSON.parse(restored);
   check('TH15: dark restores the exact boot paint (attr + body)',
     o.attr === 'dark' && o.body === dark.body, restored);
+
+  // ---------- TH16-TH19: run-10 light sweep - no theme-blind literals left ----------
+  console.log('\n== TH16-TH19. theme-completeness (drag shadow, danger line, dot glows) ==');
+  const probe = (html, prop) => call((h, p) => {
+    const host = document.createElement('div');
+    host.innerHTML = h;
+    host.style.cssText = 'position:absolute;left:-9999px;top:0;';
+    document.body.appendChild(host);
+    const el = host.querySelector('[data-probe]');
+    const v = getComputedStyle(el)[p];
+    host.remove();
+    return v;
+  }, html, prop);
+  const darkGhost = await probe('<div class="ws-tile ws-drag-ghost" data-probe></div>', 'boxShadow');
+  const darkDanger = await probe('<button class="btn btn-danger" data-probe></button>', 'borderColor');
+  const darkOk = await probe('<div class="ws-tile"><div class="ws-health-dot ok" data-probe></div></div>', 'boxShadow');
+  const darkDead = await probe('<div class="ws-tile"><div class="ws-health-dot dead" data-probe></div></div>', 'boxShadow');
+  const darkRow = await probe('<div class="row"><div class="dot on" data-probe></div></div>', 'boxShadow');
+  check('TH16: dark drag-ghost carries the themed shadow (beta.4 hardcoded duplicate removed)',
+    darkGhost.includes('10px') && !darkGhost.includes('12px') && !darkGhost.includes('0.55'), darkGhost);
+  check('TH17: dark btn-danger border + dot glows carry the dark hues',
+    darkDanger.includes('rgba(226, 99, 91, 0.5)') && darkOk.includes('rgba(95, 189, 139, 0.5)')
+    && darkDead.includes('rgba(226, 99, 91, 0.5)') && darkRow.includes('rgba(95, 189, 139, 0.5)'),
+    JSON.stringify({ darkDanger, darkOk, darkDead, darkRow }));
+  await call(() => window.pigeonhole.settings.set({ theme: 'light' }));
+  let lit = '';
+  for (let i = 0; i < 20; i++) { lit = await call(() => document.documentElement.dataset.theme); if (lit === 'light') break; await sleep(200); }
+  const lightGhost = await probe('<div class="ws-tile ws-drag-ghost" data-probe></div>', 'boxShadow');
+  const lightDanger = await probe('<button class="btn btn-danger" data-probe></button>', 'borderColor');
+  const lightOk = await probe('<div class="ws-tile"><div class="ws-health-dot ok" data-probe></div></div>', 'boxShadow');
+  const lightDead = await probe('<div class="ws-tile"><div class="ws-health-dot dead" data-probe></div></div>', 'boxShadow');
+  const lightRow = await probe('<div class="row"><div class="dot on" data-probe></div></div>', 'boxShadow');
+  check('TH18: in light every swept literal follows the theme (warm shadow, deeper danger/success lines)',
+    lightGhost.includes('60, 50, 30') && lightDanger.includes('rgba(187, 63, 56, 0.45)')
+    && lightOk.includes('rgba(44, 125, 87, 0.45)') && lightDead.includes('rgba(187, 63, 56, 0.45)')
+    && lightRow.includes('rgba(44, 125, 87, 0.45)'),
+    JSON.stringify({ lightGhost, lightDanger, lightOk, lightDead, lightRow }));
+  const cssLit = fs.readFileSync(path.join(ROOT, 'app', 'chrome.css'), 'utf8');
+  const litLines = cssLit.split('\n').filter(l => /rgba\((95, 189, 139|226, 99, 91|187, 63, 56|44, 125, 87)/.test(l));
+  check('TH19: every success/danger literal lives on a var declaration (sweep tripwire)',
+    litLines.length === 8 && litLines.every(l => l.includes('--')), JSON.stringify(litLines));
+  await call(() => window.pigeonhole.settings.set({ theme: 'dark' }));
+  await sleep(600);
 
   console.log(`\n==== theme suite: ${pass} passed, ${fail} failed ====`);
   elec.kill('SIGKILL');
