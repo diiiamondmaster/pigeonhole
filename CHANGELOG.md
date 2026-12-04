@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.3.0-beta.5 - 2026-12-04 (beta channel)
+
+**A light-theme completeness sweep.** Beta.3's var-ification was audited
+surface by surface and a handful of dark-palette literals survived: the
+drag-to-reorder ghost tile carried a duplicate box-shadow that overrode
+the themed shadow, and the danger button border plus the health/status
+dot glows were hardcoded to the dark-theme hues, so light mode rendered
+slightly off colors. New `--danger-line` / `--success-line` custom
+properties in both theme blocks; every chrome surface now follows the
+theme in both directions (verified by computed-style probes in the
+suite). Deliberately kept as designed: the dark modal scrims, the
+near-black lock screen and the webview's white loading background.
+Twelve E2E suites green - 285 checks (theme suite 20 -> 24).
+
+
 ## 1.3.0-beta.4 - 2026-12-03 (beta channel)
 
 **A stabilization pass over the 1.3.0 line, and it found one real gap:
