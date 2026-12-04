@@ -21,6 +21,14 @@
 //       disappears again when the count fits the number keys
 //   W14 the wiring is real: menus.js accelerator + guest-page mapShortcut
 //       both carry ws-switcher (source-level tripwire)
+//   W16 Ctrl+wheel zooms the guest page (mouse-input parity, 1.3.0): one
+//       notch burst = ONE zoom step through the SAME per-tab pipeline as the
+//       keyboard path, the gesture must NOT scroll the page, wheel-up
+//       restores, and a plain wheel still scrolls without zooming
+//   W17 the wheel wiring is real: the capture script is injected at
+//       dom-ready, the [ph-zoom] signal routes through the shortcut
+//       pipeline, bursts merge, and wheel/click feed the idle lock
+//       (source-level tripwire)
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -30,6 +38,7 @@ import { chromium } from 'playwright';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const APP_PORT = 8191;
+const SITE_PORT = 8192;
 const CDP_PORT = 9251;
 const CFG = '/tmp/wssw-cfg';
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
@@ -51,6 +60,10 @@ const staticSrv = http.createServer((req, res) => {
     res.end(fs.readFileSync(file));
   } catch { res.statusCode = 404; res.end('nf'); }
 });
+
+const WHEEL_TARGET = `<!doctype html><html><body style="height:3000px">
+<h1>wheel-target</h1><p>scroll room for the ctrl+wheel checks</p>
+</body></html>`;
 
 async function bootApp() {
   fs.rmSync(CFG, { recursive: true, force: true });
@@ -79,6 +92,18 @@ async function bootApp() {
 
 async function main() {
   await new Promise(r => staticSrv.listen(APP_PORT, '127.0.0.1', () => r()));
+  const siteSrv = http.createServer((req, res) => {
+    try {
+      let rel = decodeURIComponent((req.url || '/').split('?')[0]);
+      if (rel === '/') rel = '/index.html';
+      const file = path.join(ROOT, 'dev', path.normalize(rel));
+      if (!file.startsWith(path.join(ROOT, 'dev'))) { res.statusCode = 403; return res.end(); }
+      res.setHeader('content-type', MIME[path.extname(file)] || 'application/octet-stream');
+      res.end(fs.readFileSync(file));
+    } catch { res.statusCode = 404; res.end('nf'); }
+  });
+  await new Promise(r => siteSrv.listen(SITE_PORT, '127.0.0.1', () => r()));
+  fs.writeFileSync(path.join(ROOT, 'dev', 'wheel-target.html'), WHEEL_TARGET);
   const { browser, page, elec } = await bootApp();
   const ev = (fn, ...args) => page.evaluate(fn, ...args);
 
@@ -252,9 +277,72 @@ async function main() {
     /k === 'h'\) return \{ action: 'history' \}/.test(src.main),
     'mapShortcut parity with the README shortcuts table');
 
+  console.log('\n== W16. ctrl+wheel zoom on a guest page (live) ==');
+  // navigate the active workspace's guest to a tall local page, then drive
+  // REAL wheel input through the guest contents via CDP
+  const activeId = await ev(async () => (await import('/js/state.js')).getActiveWsId());
+  await ev(async ({ ws, port }) => {
+    const T = await import('/js/tabs.js');
+    T.navigate(ws, `http://127.0.0.1:${port}/wheel-target.html`);
+  }, { ws: activeId, port: SITE_PORT });
+  let guest = null, waited = 0;
+  while (!guest && waited < 15000) {
+    for (const ctx of browser.contexts()) for (const p of ctx.pages()) {
+      if (p.url().startsWith(`http://127.0.0.1:${SITE_PORT}`)) guest = p;
+    }
+    if (!guest) await sleep(400), waited += 400;
+  }
+  check('setup: guest navigated to the wheel target', !!guest, guest?.url());
+  if (guest) {
+    await guest.waitForTimeout(900);   // dom-ready injection + capture installed
+    const gzoom = () => ev(async (ws) => (await import('/js/tabs.js')).getZoom(ws), activeId);
+    const gscroll = () => guest.evaluate(() => Math.round(window.scrollY));
+    const gdpr = () => guest.evaluate(() => window.devicePixelRatio);
+    const wheel = (dy, ctrl) => guest.context().newCDPSession(guest).then(cdp =>
+      cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 300, y: 300, deltaX: 0, deltaY: dy, modifiers: ctrl ? 2 : 0 }));
+    const z0 = await gzoom();
+    // one physical notch = a burst of wheel events well inside the merge
+    // window -> exactly ONE step (1 / 1.2 = 0.8333)
+    for (let i = 0; i < 4; i++) { await wheel(120, true); await sleep(25); }
+    await sleep(450);
+    const z1 = await gzoom();
+    check('W16: ctrl+wheel down (one notch burst) = exactly ONE zoom step, no page scroll',
+      Math.abs(z1 - 1 / 1.2) < 0.01 && await gscroll() === 0,
+      `zoom ${z0} -> ${z1} (want ~0.8333), scrollY ${await gscroll()}`);
+    // wheel-up after a gap restores the default factor (dpr follows on the guest)
+    await sleep(250);
+    await wheel(-120, true);
+    await sleep(450);
+    const z2 = await gzoom();
+    check('W16: ctrl+wheel up steps back in, guest dpr follows',
+      Math.abs(z2 - 1) < 0.01 && Math.abs((await gdpr()) - z2) < 0.05,
+      `zoom -> ${z2}, dpr ${await gdpr()}`);
+    // plain wheel (no ctrl) scrolls the page and never zooms
+    for (let i = 0; i < 3; i++) { await wheel(120, false); await sleep(120); }
+    await sleep(350);
+    const z3 = await gzoom();
+    check('W16: plain wheel scrolls the page and does NOT zoom',
+      (await gscroll()) > 0 && Math.abs(z3 - z2) < 0.005,
+      `scrollY ${await gscroll()} (want > 0), zoom ${z2} -> ${z3}`);
+  }
+
+  console.log('\n== W17. wheel wiring tripwires (source level) ==');
+  check('W17: the capture script is injected into guests at dom-ready',
+    /const GUEST_WHEEL_ZOOM_SCRIPT/.test(src.main) &&
+    /executeJavaScript\(GUEST_WHEEL_ZOOM_SCRIPT/.test(src.main),
+    'main.js guest dom-ready');
+  check('W17: the [ph-zoom] signal routes through the shortcut pipeline',
+    /'\[ph-zoom\]'/.test(src.main) &&
+    /type: 'shortcut', payload: \{ action \}/.test(src.main),
+    'console-message handler');
+  check('W17: notch bursts merge (160ms window) and wheel/click feed the idle lock',
+    /WHEEL_ZOOM_MERGE_MS = 160/.test(src.main) &&
+    /mouseWheel' \|\| input\.type === 'mouseDown'/.test(src.main),
+    'input-event activity feed');
+
   console.log(`\n==== ${pass} passed, ${fail} failed ====`);
   elec.kill(); try { await browser.close(); } catch { }
-  staticSrv.close();
+  staticSrv.close(); siteSrv.close();
   process.exit(fail ? 1 : 0);
 }
 
