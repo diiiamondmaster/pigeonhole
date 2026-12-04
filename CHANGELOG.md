@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.3.0-beta.6 - 2026-12-04 (beta channel)
+
+**A mouse-input parity pass, and it found a dead gesture: ctrl+wheel
+zoom.** The keyboard path (`Ctrl+=` / `Ctrl+-` / `Ctrl+0`) worked, but
+rolling the wheel with ctrl held inside a web page did nothing at all -
+Electron ships Chromium's browser-level wheel-zoom gesture disabled, and
+the wheel event just scrolled the page. The gesture is now captured where
+it can be cancelled: a tiny injected script stops the scroll and skips
+events a page widget already handles (a map keeps its own zoom instead of
+double-zooming), then the zoom routes through the same per-tab pipeline
+as the keyboard path, so the factor, its persistence and the UI stay in
+sync. Wheel-up zooms in, wheel-down out (Chrome parity), and a smooth
+wheel burst counts as one step, not thirty. Wheel and click activity also
+feed the idle lock the same way guest key presses do, so in environments
+without an OS idle clock, scrolling a long article no longer counts as
+being away. Twelve E2E suites green - 292 checks (quick-switcher suite
+23 -> 30, driving real wheel input through the guest contents).
+
 ## 1.3.0-beta.5 - 2026-12-04 (beta channel)
 
 **A light-theme completeness sweep.** Beta.3's var-ification was audited

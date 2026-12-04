@@ -205,7 +205,7 @@ re-downloads.
 | `Ctrl+Shift+L` | Lock the app (once a PIN is set) |
 | `Ctrl+B` | Show or hide the workspace sidebar |
 | `Ctrl+Shift+N` | New workspace |
-| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` (or `Ctrl+wheel`) | Zoom in / out / reset |
 | `Ctrl+Shift+I` | Developer tools |
 
 Every shortcut above also works while focus is inside a web page - the
