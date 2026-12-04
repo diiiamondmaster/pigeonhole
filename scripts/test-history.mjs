@@ -325,6 +325,16 @@ async function main() {
   check('HI17: the workspace context menu has History… and it opens the modal',
     ctxOk.found === true && ctxOk.opened === true, JSON.stringify(ctxOk));
 
+  // ---------- HI18: guest-page Ctrl+H (source-level tripwire) ----------
+  // The modal opens from the topbar / chrome Ctrl+H / context menu, but the
+  // history manager's own shortcut must also fire while focus is inside a
+  // web page - that path goes through the guest-side mapShortcut, not the
+  // chrome keydown handler. Same tripwire style as wsswitch W14.
+  console.log('\n== HI18. guest keyboard tripwire ==');
+  const gsrc = fs.readFileSync(path.join(ROOT, 'main/main.js'), 'utf8');
+  check('HI18: guest pages map Ctrl+H to the history action (before-input-event path)',
+    /k === 'h'\) return \{ action: 'history' \}/.test(gsrc), 'mapShortcut');
+
   console.log(`\n==== history suite: ${pass} passed, ${fail} failed ====`);
   elec.kill('SIGKILL');
   site.close();

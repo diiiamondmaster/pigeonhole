@@ -232,6 +232,26 @@ async function main() {
   check('W14: guest pages map Ctrl+P (and Ctrl+K) to the palettes', /k === 'p'\) return \{ action: 'ws-switcher' \}/.test(src.main) && /k === 'k'\) return \{ action: 'tab-switcher' \}/.test(src.main), 'mapShortcut');
   check('W14: renderer dispatches the action', /case 'ws-switcher': openWsSwitcher\(\)/.test(src.rmain), 'runAction');
 
+  console.log('\n== W15. guest keyboard surface tripwires ==');
+  // The README shortcuts table advertises the full keyboard surface; the
+  // guest-side mapShortcut must mirror it (minus Ctrl+B, which pages keep
+  // for editor bold). Order matters: shifted combos are matched first
+  // because the plain rules do not exclude shift.
+  check('W15: guest pages map the advertised shifted combos (undo-close / new-workspace / lock)',
+    /k === 't'\) return \{ action: 'undo-close' \}/.test(src.main) &&
+    /k === 'n'\) return \{ action: 'new-workspace' \}/.test(src.main) &&
+    /k === 'l'\) return \{ action: 'lock' \}/.test(src.main),
+    'mapShortcut');
+  const iUndo = src.main.indexOf("k === 't') return { action: 'undo-close' }");
+  const iNewTab = src.main.indexOf("k === 't') return { action: 'new-tab' }");
+  check('W15: shifted combos matched BEFORE plain (Ctrl+Shift+T never becomes new-tab)',
+    iUndo > -1 && iNewTab > -1 && iUndo < iNewTab, `order ${iUndo} < ${iNewTab}`);
+  check('W15: guest pages map Ctrl+PageUp/PageDown tab cycling (and history)',
+    /k === 'pageup'\) return \{ action: 'prev-tab' \}/.test(src.main) &&
+    /k === 'pagedown'\) return \{ action: 'next-tab' \}/.test(src.main) &&
+    /k === 'h'\) return \{ action: 'history' \}/.test(src.main),
+    'mapShortcut parity with the README shortcuts table');
+
   console.log(`\n==== ${pass} passed, ${fail} failed ====`);
   elec.kill(); try { await browser.close(); } catch { }
   staticSrv.close();
