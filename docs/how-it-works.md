@@ -30,6 +30,13 @@ point of view, two unrelated browsers on the same screen.
 - **Tabs of inactive workspaces stay alive** (hidden webview elements keep
   running), but after an app restart webviews re-attach lazily - only when a
   workspace is first opened - so startup stays fast with many workspaces.
+  The same lazy re-attach now also happens at runtime: a workspace you have
+  not looked at for five minutes has its webviews torn down (the tab list -
+  urls, titles, favicons, pins - survives untouched) and its pages reload
+  when you switch back to it. A long session of opening workspaces and tabs
+  used to keep every guest renderer process alive for the whole day, which
+  steadily slowed the machine down; now the resident cost is bounded by what
+  you are actually looking at.
 
 ## The chrome renderer
 

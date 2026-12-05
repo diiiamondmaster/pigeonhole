@@ -22,7 +22,9 @@ adds on top:
 
 - **Isolated workspaces.** Each workspace has its own cookies, cache,
   localStorage, IndexedDB and service workers. Nothing crosses over - you can
-  be signed in to the same site in five workspaces at the same time.
+  be signed in to the same site in five workspaces at the same time. Tabs of
+  workspaces you have not looked at for a few minutes are put to sleep (they
+  reload when you come back), so a long day of open workspaces stays fast.
 - **Per-workspace proxy routing, automatic.** Workspaces can exit
   through the built-in **free proxy pool**: Pigeonhole fetches public
   community proxy lists, verifies each candidate with a real content fetch

@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.3.0-beta.8 - 2026-12-04 (beta channel)
+
+**The second owner-reported-bug release: the tab strip lies between
+workspaces no more, and long sessions stop slowing down.** Two fixes:
+
+- **The tab strip now always shows the workspace you are actually in.**
+  Background workspaces' pages stay alive and keep firing events (navigations,
+  title and favicon updates, loading states) - and each of those events
+  repainted the one global tab strip with *that background workspace's*
+  tabs. Depending on timing you could switch into a workspace and see
+  another one's tabs sitting in the strip; sometimes they even swapped back
+  on their own. The strip now repaints for the active workspace only
+  (model updates in the background still land; the strip re-renders the
+  moment you switch in).
+- **Hidden workspaces sleep after five minutes.** Nothing ever tore a
+  hidden workspace's webviews down: every tab of every workspace you ever
+  opened kept a live Chromium guest renderer process - heap, cache, timers -
+  for the whole session, so the machine steadily slowed down the longer the
+  day went. Now a workspace idle for five minutes has its webviews torn
+  down while its tab list (urls, titles, favicons, pins) survives untouched;
+  the first switch back re-attaches exactly like an app-restart restore
+  (pages reload; per-tab zoom is preserved). The resident cost is now
+  bounded by what you are actually looking at.
+
+Verified end-to-end by the new 22-check wssync suite: a chatty background
+page never repaints the visible strip across switch cycles, background tab
+creation leaves the strip alone, idle sweeps tear hidden webviews down and
+never touch the active workspace, suspend/resume re-attaches with reload
+and zoom survival, plus source tripwires. Gate: FIFTEEN suites, 352 checks
+green.
+
 ## 1.3.0-beta.7 - 2026-12-04 (beta channel)
 
 **The owner-reported-bug release: error dialogs, the reload system, the
