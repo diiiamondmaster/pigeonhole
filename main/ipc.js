@@ -2,7 +2,7 @@
 // Inputs are validated (workspace ids must match a strict pattern, URLs must be
 // http(s), strings are length-capped) and secrets never travel to the renderer
 // except through the explicit vault-secret channels.
-const { ipcMain, dialog, shell, app, session, net } = require('electron');
+const { ipcMain, dialog, shell, app, session, net, nativeTheme } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -16,6 +16,20 @@ const applock = require('./applock');
 const traffic = require('./traffic');
 
 const WS_ID = /^[a-zA-Z0-9-]{1,40}$/;
+
+// ---- theme (1.3.0): one resolver for every main-process consumer ----
+// The chrome renderer resolves 'system' itself via matchMedia; the main
+// process needs the same answer for the window background (no white/dark
+// flash on boot or on an OS theme flip while running).
+const THEME_BG = { dark: '#14171c', light: '#f4f3f0' };
+function resolveTheme(pref) {
+  if (pref === 'system') return nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+  return pref === 'light' ? 'light' : 'dark';
+}
+function applyWindowTheme(win, pref) {
+  if (!win || win.isDestroyed()) return;
+  try { win.setBackgroundColor(THEME_BG[resolveTheme(pref)]); } catch { /* older Electron or closing */ }
+}
 
 function bad(reason) { const e = new Error(reason); e.invalidInput = true; return e; }
 const str = (v, max = 400) => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -195,6 +209,25 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     return saved;
   });
 
+  // ---------- per-workspace user agent ----------
+  // Saves the override (empty string = back to the default identity) and
+  // stamps it onto the live session right away - workspaces without a session
+  // yet pick the setting up when their webview first attaches. The renderer
+  // reloads the open tab on 'ua-applied' so the new identity is sent from the
+  // very next navigation.
+  ipcMain.handle('ph:ws-set-useragent', (_e, wsId, ua) => {
+    if (!WS_ID.test(wsId || '')) throw bad('bad id');
+    if (!store.getWorkspace(wsId)) throw bad('no such workspace');
+    if (ua !== null && ua !== undefined && typeof ua !== 'string') throw bad('user agent must be a string');
+    const saved = store.setUserAgent(wsId, ua || '');
+    try {
+      session.fromPartition('persist:' + wsId).setUserAgent(saved || app.userAgentFallback);
+    } catch { }
+    send('state-changed', { reason: 'ws-useragent', wsId });
+    send('ua-applied', { wsId, userAgent: saved || app.userAgentFallback });
+    return saved;
+  });
+
   // Exit-IP test: fetches an IP echo service THROUGH the workspace's own
   // session, so the answer proves which exit the traffic really takes.
   // Default service is api.ipify.org; the sandbox tests pass a local URL.
@@ -220,6 +253,9 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
         }, 12000);
         const chunks = [];
         req.on('response', (r) => {
+          // an unlistened response-stream error becomes a main-process dialog
+          // (the exit-IP test rides a workspace proxy: dead tunnels happen)
+          r.on('error', (e) => { if (!settled) { settled = true; clearTimeout(to); reject(e); } });
           r.on('data', (c) => chunks.push(c));
           r.on('end', () => {
             if (settled) return; settled = true; clearTimeout(to);
@@ -354,9 +390,27 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     if (!WS_ID.test(wsId || '')) throw bad('bad id');
     if (entry && isHttpUrl(entry.url)) {
       // titles come from web pages - keep them from smuggling markup into the NTP
-      store.addHistory(wsId, { url: entry.url, title: str(entry.title, 200).replace(/[<>]/g, '') });
+      store.addHistory(wsId, { url: entry.url, title: str(entry.title, 200).replace(/[<>]/g, ''), at: entry.at });
     }
     return true;
+  });
+
+  // history manager (1.3.0): full list, per-entry delete, range clears
+  ipcMain.handle('ph:history-get', (_e, wsId) => {
+    if (!WS_ID.test(wsId || '')) throw bad('bad id');
+    return store.getFullHistory(wsId);
+  });
+
+  ipcMain.handle('ph:history-delete', (_e, wsId, entry) => {
+    if (!WS_ID.test(wsId || '')) throw bad('bad id');
+    if (!entry || !isHttpUrl(entry.url)) throw bad('bad entry');
+    return { removed: store.deleteHistoryEntry(wsId, { url: String(entry.url).slice(0, 2048), at: Number(entry.at) }) };
+  });
+
+  ipcMain.handle('ph:history-clear', (_e, wsId, range) => {
+    if (!WS_ID.test(wsId || '')) throw bad('bad id');
+    if (!['hour', 'day', 'week', 'all'].includes(range)) throw bad('bad range');
+    return { removed: store.clearHistoryRange(wsId, range) };
   });
 
   // ---------- settings ----------
@@ -379,12 +433,21 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     if (typeof patch.downloadsDir === 'string') out.downloadsDir = str(patch.downloadsDir, 500);
     if (typeof patch.uiScale === 'string') out.uiScale = ['compact', 'normal', 'large'].includes(patch.uiScale) ? patch.uiScale : 'normal';
     if (typeof patch.tileSize === 'string') out.tileSize = ['small', 'normal', 'large'].includes(patch.tileSize) ? patch.tileSize : 'normal';
+    if (typeof patch.theme === 'string') out.theme = ['system', 'dark', 'light'].includes(patch.theme) ? patch.theme : 'dark';
     if (patch.wsAnim != null) out.wsAnim = !!patch.wsAnim;
     if (typeof patch.adshieldLevel === 'string') out.adshieldLevel = ['basic', 'standard', 'strict'].includes(patch.adshieldLevel) ? patch.adshieldLevel : 'standard';
     if (patch.poolAutoNewWorkspaces != null) out.poolAutoNewWorkspaces = !!patch.poolAutoNewWorkspaces;
     const saved = store.setSettings(out);
+    applyWindowTheme(getWindow(), saved.theme);   // keep the window bg in sync (no flash on next boot)
     send('state-changed', { reason: 'settings' });
     return saved;
+  });
+
+  // OS theme flipped while running: in 'system' mode the window bg follows.
+  // The chrome re-resolves via its own matchMedia listener; nothing to send.
+  nativeTheme.on('updated', () => {
+    const pref = store.getSettings().theme;
+    if (pref === 'system') applyWindowTheme(getWindow(), 'system');
   });
 
   ipcMain.handle('ph:settings-set-shared-password', (_e, pw) => {

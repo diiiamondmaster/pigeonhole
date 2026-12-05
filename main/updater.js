@@ -60,6 +60,11 @@ function get(url, headers = {}) {
     for (const [k, v] of Object.entries(headers)) req.setHeader(k, v);
     const chunks = [];
     req.on('response', (res) => {
+      // a response stream that errors without a listener re-throws into the
+      // main process (the boot/random "A JavaScript error occurred" dialogs:
+      // ERR_TUNNEL_CONNECTION_FAILED behind a broken system proxy is the
+      // classic trigger for a self-update check)
+      res.on('error', (e) => reject(e));
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks) }));
     });
@@ -93,6 +98,8 @@ function downloadFile(url, dest, onProgress) {
         out.write(c);
         if (total && onProgress) onProgress(Math.min(100, Math.round(received / total * 100)));
       });
+      // same guarantee as get(): an unlistened stream error is a dialog
+      res.on('error', (e) => bail(e));
       res.on('aborted', () => bail(new Error('Download interrupted')));
       res.on('end', () => out.end(() => { if (!done) { done = true; resolve({ bytes: received }); } }));
     });

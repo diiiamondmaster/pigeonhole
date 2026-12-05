@@ -6,6 +6,15 @@
 // is baked into the files on disk.
 const path = require('path');
 const fs = require('fs');
+const { nativeTheme } = require('electron');
+
+// resolved chrome theme, injected into the new tab page so the internal
+// pages match the chrome (Settings > Appearance > Theme)
+function resolvedTheme() {
+  const pref = (store && store.state && store.state.settings.theme) || 'dark';
+  if (pref === 'system') return nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+  return pref === 'light' ? 'light' : 'dark';
+}
 
 let store = null;
 let ntpCache = null;
@@ -37,7 +46,8 @@ function makeHandler(scope) {
           ws: ws ? { num: ws.num, name: ws.name, id: ws.id } : null,
           identity,
           history: (store.state.history[wsId] || []).slice(-6).reverse(),
-          engine: store.state.settings.searchEngine
+          engine: store.state.settings.searchEngine,
+          theme: resolvedTheme()
         };
         if (!ntpCache) ntpCache = readTemplate(path.join('ntp', 'ntp.html'));
         // escape < so a hostile page title can never break out of the script block

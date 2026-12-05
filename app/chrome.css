@@ -24,8 +24,10 @@
   --accent-line: rgba(242, 177, 85, 0.45);
   --danger: #e2635b;
   --danger-dim: rgba(226, 99, 91, 0.13);
+  --danger-line: rgba(226, 99, 91, 0.5);
   --success: #5fbd8b;
   --success-dim: rgba(95, 189, 139, 0.12);
+  --success-line: rgba(95, 189, 139, 0.5);
   --radius: 8px;
   --radius-lg: 12px;
   --radius-pill: 999px;
@@ -34,6 +36,85 @@
   --shadow-soft: 0 4px 16px rgba(0, 0, 0, 0.28);
   --dock-w: min(420px, 92vw);      /* dock panel width; the active view pads by the same amount */
   --tile: 46px;                     /* workspace tile size (Settings > Appearance) */
+
+  /* -- component colors that have no neutral variable (all overridden in light) -- */
+  --scrollbar-hover: #39404c;
+  --logo-a: #2a2f38; --logo-b: #1c2129;   /* sidebar logo chip gradient */
+  --dock-bg: #1c2027;                     /* wizard / vault dock panel */
+  --statusbar-ink: #9aa0aa;
+  --ck-border: #454b56;                   /* checklist circles */
+  --btn-raised-bg: #2a2c33; --btn-raised-hover: #31343d; --btn-raised-ink: #e8e4dd; --btn-raised-border: rgba(255,255,255,0.14);
+
+  /* -- hue-space tokens for workspace color (rules resolve var(--h) per element;
+      themes retune lightness/saturation, never the hue itself) -- */
+  --h-tile-bg-s: 26%; --h-tile-bg-l: 22%;
+  --h-tile-hover-s: 30%; --h-tile-hover-l: 27%;
+  --h-tile-active-s: 34%; --h-tile-active-l: 30%;
+  --h-tile-border-s: 34%; --h-tile-border-l: 38%;
+  --h-tile-active-border-s: 55%; --h-tile-active-border-l: 56%;
+  --h-tile-ring-s: 60%; --h-tile-ring-l: 52%;
+  --h-tile-ink-s: 68%; --h-tile-ink-l: 84%;
+  --h-bar-s: 72%; --h-bar-l: 62%;
+  --h-bar-glow-s: 70%; --h-bar-glow-l: 55%;
+  --h-avatar-ink-s: 55%; --h-avatar-ink-l: 74%;
+  --h-line-s: 62%; --h-line-l: 55%;
+  --h-vault-grad-s: 24%; --h-vault-grad-l: 16%;
+  --h-vault-border-s: 34%; --h-vault-border-l: 38%;
+  --h-tag-bg-s: 30%; --h-tag-bg-l: 24%;
+  --h-tag-ink-s: 70%; --h-tag-ink-l: 74%;
+}
+
+/* ================= light theme (Settings > Appearance > Theme) =================
+   Dark graphite becomes warm paper; the amber accent darkens for contrast.
+   The html[data-theme] attribute is applied live by the chrome renderer; the
+   default (and 'dark') needs no attribute - the light block only overrides. */
+:root[data-theme="light"] {
+  --bg-deep: #edecea;            /* sidebar, deepest layer */
+  --bg: #f4f3f0;                 /* chrome background */
+  --surface: #fbfaf8;            /* cards, panels, modals */
+  --surface-2: #f0eeea;          /* inputs, hover rows */
+  --surface-3: #e5e2dc;          /* pressed, active */
+  --border: rgba(0, 0, 0, 0.10);
+  --border-strong: rgba(0, 0, 0, 0.20);
+  --text: #26282c;
+  --text-dim: #5d6470;
+  --text-faint: #8b919b;
+  --accent: #b07a1a;
+  --accent-strong: #96620c;
+  --accent-ink: #fff7e8;
+  --accent-dim: rgba(176, 122, 26, 0.12);
+  --accent-line: rgba(176, 122, 26, 0.45);
+  --danger: #bb3f38;
+  --danger-dim: rgba(187, 63, 56, 0.10);
+  --danger-line: rgba(187, 63, 56, 0.45);
+  --success: #2c7d57;
+  --success-dim: rgba(44, 125, 87, 0.10);
+  --success-line: rgba(44, 125, 87, 0.45);
+  --shadow-pop: 0 10px 34px rgba(60, 50, 30, 0.16);
+  --shadow-soft: 0 4px 16px rgba(60, 50, 30, 0.10);
+
+  --scrollbar-hover: #c6c1b8;
+  --logo-a: #e6e2db; --logo-b: #d8d3ca;
+  --dock-bg: #f7f6f3;
+  --statusbar-ink: #6d737c;
+  --ck-border: #b3ada3;
+  --btn-raised-bg: #f1efe9; --btn-raised-hover: #e6e3da; --btn-raised-ink: #2c2e33; --btn-raised-border: rgba(0,0,0,0.14);
+
+  --h-tile-bg-s: 48%; --h-tile-bg-l: 88%;
+  --h-tile-hover-s: 52%; --h-tile-hover-l: 83%;
+  --h-tile-active-s: 56%; --h-tile-active-l: 79%;
+  --h-tile-border-s: 44%; --h-tile-border-l: 62%;
+  --h-tile-active-border-s: 60%; --h-tile-active-border-l: 44%;
+  --h-tile-ring-s: 60%; --h-tile-ring-l: 42%;
+  --h-tile-ink-s: 62%; --h-tile-ink-l: 26%;
+  --h-bar-s: 66%; --h-bar-l: 46%;
+  --h-bar-glow-s: 70%; --h-bar-glow-l: 45%;
+  --h-avatar-ink-s: 58%; --h-avatar-ink-l: 30%;
+  --h-line-s: 62%; --h-line-l: 45%;
+  --h-vault-grad-s: 40%; --h-vault-grad-l: 92%;
+  --h-vault-border-s: 44%; --h-vault-border-l: 62%;
+  --h-tag-bg-s: 50%; --h-tag-bg-l: 86%;
+  --h-tag-ink-s: 62%; --h-tag-ink-l: 28%;
 }
 
 html, body { height: 100%; overflow: hidden; }
@@ -53,7 +134,7 @@ img { -webkit-user-drag: none; }
 .hidden { display: none !important; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: 6px; border: 2px solid transparent; background-clip: content-box; }
-::-webkit-scrollbar-thumb:hover { background: #39404c; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-hover); border: 2px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-corner { background: transparent; }
 
 @media (prefers-reduced-motion: reduce) {
@@ -80,7 +161,7 @@ img { -webkit-user-drag: none; }
 .sb-head { padding: 10px 0 6px; display: flex; justify-content: center; }
 .logo-btn {
   width: 40px; height: 40px; border-radius: 11px;
-  background: linear-gradient(135deg, #2a2f38, #1c2129);
+  background: linear-gradient(135deg, var(--logo-a), var(--logo-b));
   border: 1px solid var(--border-strong);
   display: flex; align-items: center; justify-content: center;
   color: var(--accent);
@@ -105,20 +186,20 @@ img { -webkit-user-drag: none; }
   width: var(--tile, 46px);
   height: var(--tile, 46px);
   border-radius: calc(var(--tile, 46px) * 0.26);
-  background: hsl(var(--h) 26% 22%);
-  border: 1px solid hsl(var(--h) 34% 38% / 0.8);
-  color: hsl(var(--h) 68% 84%);
+  background: hsl(var(--h) var(--h-tile-bg-s) var(--h-tile-bg-l));
+  border: 1px solid hsl(var(--h) var(--h-tile-border-s) var(--h-tile-border-l) / 0.8);
+  color: hsl(var(--h) var(--h-tile-ink-s) var(--h-tile-ink-l));
   font-size: calc(var(--tile, 46px) * 0.35);
   font-weight: 650;
   display: flex; align-items: center; justify-content: center;
   transition: transform 0.1s ease, box-shadow 0.12s ease, background 0.12s ease;
   flex: none;
 }
-.ws-tile:hover { background: hsl(var(--h) 30% 27%); transform: translateY(-1px); }
+.ws-tile:hover { background: hsl(var(--h) var(--h-tile-hover-s) var(--h-tile-hover-l)); transform: translateY(-1px); }
 .ws-tile.active {
-  background: hsl(var(--h) 34% 30%);
-  border-color: hsl(var(--h) 55% 56%);
-  box-shadow: 0 0 0 2px hsl(var(--h) 60% 52% / 0.28), var(--shadow-soft);
+  background: hsl(var(--h) var(--h-tile-active-s) var(--h-tile-active-l));
+  border-color: hsl(var(--h) var(--h-tile-active-border-s) var(--h-tile-active-border-l));
+  box-shadow: 0 0 0 2px hsl(var(--h) var(--h-tile-ring-s) var(--h-tile-ring-l) / 0.28), var(--shadow-soft);
 }
 
 /* switch recency trails (Opera-GX style): a bar on the right edge of the
@@ -128,14 +209,14 @@ img { -webkit-user-drag: none; }
 .ws-tile .ws-bar {
   position: absolute; right: 3px; top: 20%; height: 60%; width: 3px;
   border-radius: 2px;
-  background: hsl(var(--h) 72% 62%);
+  background: hsl(var(--h) var(--h-bar-s) var(--h-bar-l));
   opacity: 0;
   transition: opacity 0.45s ease, height 0.3s ease, top 0.3s ease;
   pointer-events: none;
 }
 .ws-tile .ws-bar.on {
   width: 3.5px;
-  box-shadow: 0 0 7px hsl(var(--h) 70% 55% / 0.75);
+  box-shadow: 0 0 7px hsl(var(--h) var(--h-bar-glow-s) var(--h-bar-glow-l) / 0.75);
 }
 
 /* duplicate-exit hint: a small amber dot on tiles whose exit address is
@@ -161,12 +242,12 @@ img { -webkit-user-drag: none; }
 }
 .ws-tile .ws-health-dot.ok {
   background: var(--success);
-  box-shadow: 0 0 6px rgba(95, 189, 139, 0.5);
+  box-shadow: 0 0 6px var(--success-line);
 }
 .ws-tile .ws-health-dot.direct { background: var(--text-faint); opacity: 0.75; }
 .ws-tile .ws-health-dot.dead {
   background: var(--danger);
-  box-shadow: 0 0 6px rgba(226, 99, 91, 0.6);
+  box-shadow: 0 0 6px var(--danger-line);
   animation: ws-heal-pulse 1.6s ease-in-out infinite;
 }
 @keyframes ws-heal-pulse {
@@ -181,12 +262,11 @@ img { -webkit-user-drag: none; }
   position: fixed; z-index: 900; pointer-events: none;
   opacity: 0.9; transform: scale(1.04);
   box-shadow: var(--shadow-pop);
-  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55);
 }
 .ws-tile .tile-sub {
   position: absolute; bottom: 2px; right: 5px;
   font-size: 8.5px; font-weight: 600; letter-spacing: 0.02em;
-  color: hsl(var(--h) 55% 74% / 0.85);
+  color: hsl(var(--h) var(--h-avatar-ink-s) var(--h-avatar-ink-l) / 0.85);
 }
 .ws-tile.no-identity::after {
   content: ""; position: absolute; inset: 0; border-radius: inherit;
@@ -240,9 +320,9 @@ img { -webkit-user-drag: none; }
 .ws-avatar {
   --h: 36;
   width: 26px; height: 26px; border-radius: 8px; flex-shrink: 0;
-  background: hsl(var(--h) 26% 22%);
-  border: 1px solid hsl(var(--h) 34% 38% / 0.8);
-  color: hsl(var(--h) 68% 84%);
+  background: hsl(var(--h) var(--h-tile-bg-s) var(--h-tile-bg-l));
+  border: 1px solid hsl(var(--h) var(--h-tile-border-s) var(--h-tile-border-l) / 0.8);
+  color: hsl(var(--h) var(--h-tile-ink-s) var(--h-tile-ink-l));
   font-size: 11.5px; font-weight: 650;
   display: flex; align-items: center; justify-content: center;
 }
@@ -272,7 +352,7 @@ img { -webkit-user-drag: none; }
   content: "";
   position: absolute; left: 8%; right: 8%; bottom: -1px; height: 2px;
   border-radius: 2px;
-  background: linear-gradient(90deg, transparent, hsl(var(--h, 36) 62% 55% / 0.55) 50%, transparent);
+  background: linear-gradient(90deg, transparent, hsl(var(--h, 36) var(--h-line-s) var(--h-line-l) / 0.55) 50%, transparent);
   pointer-events: none;
 }
 
@@ -402,6 +482,11 @@ img { -webkit-user-drag: none; }
 .nav-btn:hover { background: var(--surface-2); color: var(--text); }
 .nav-btn:disabled { opacity: 0.35; }
 .nav-btn:disabled:hover { background: none; color: var(--text-dim); }
+/* reload click feedback: the icon spins for a beat so the button never feels
+   dead on a fast/cached reload (1.3.0-beta.7 - the button always worked, the
+   click was just invisible when nothing visibly changed) */
+.nav-btn.spin svg { animation: ph-reload-spin 0.55s linear infinite; }
+@keyframes ph-reload-spin { to { transform: rotate(360deg); } }
 
 .addr-wrap { flex: 1; position: relative; min-width: 120px; margin: 0 6px; }
 .addr {
@@ -544,7 +629,7 @@ img { -webkit-user-drag: none; }
 .dock-panel {
   position: absolute; top: 0; right: 0; bottom: 0;
   width: var(--dock-w);
-  background: #1c2027;
+  background: var(--dock-bg);
   border-left: 1px solid var(--border-strong);
   box-shadow: -8px 0 40px rgba(0, 0, 0, 0.5);
   z-index: 40;
@@ -573,7 +658,7 @@ img { -webkit-user-drag: none; }
   padding: 0 12px;
   background: var(--bg-deep);
   border-top: 1px solid var(--border);
-  font-size: 11px; color: #9aa0aa;
+  font-size: 11px; color: var(--statusbar-ink);
   gap: 14px;
 }
 .status-left, .status-right { display: flex; align-items: center; gap: 14px; min-width: 0; }
@@ -600,7 +685,7 @@ img { -webkit-user-drag: none; }
 .btn:disabled { opacity: 0.45; cursor: default; }
 .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 650; }
 .btn-primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
-.btn-danger { background: transparent; border-color: rgba(226, 99, 91, 0.5); color: var(--danger); }
+.btn-danger { background: transparent; border-color: var(--danger-line); color: var(--danger); }
 .btn-danger:hover { background: var(--danger-dim); }
 .btn-ghost { background: transparent; border-color: transparent; color: var(--text-dim); }
 .btn-ghost:hover { background: var(--surface-2); color: var(--text); }
@@ -838,7 +923,7 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .checklist li:last-child { border-bottom: none; }
 .checklist li .ck {
   width: 18px; height: 18px; border-radius: 50%; flex-shrink: 0; margin-top: 1px;
-  border: 1.5px solid #454b56;
+  border: 1.5px solid var(--ck-border);
   display: flex; align-items: center; justify-content: center; color: transparent;
 }
 .checklist li.done { color: var(--text-dim); }
@@ -890,8 +975,8 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .vault-id-card {
   --h: 36;
   border-radius: 10px;
-  border: 1px solid hsl(var(--h) 34% 38% / 0.6);
-  background: linear-gradient(140deg, hsl(var(--h) 24% 16%), var(--surface));
+  border: 1px solid hsl(var(--h) var(--h-vault-border-s) var(--h-vault-border-l) / 0.6);
+  background: linear-gradient(140deg, hsl(var(--h) var(--h-vault-grad-s) var(--h-vault-grad-l)), var(--surface));
   padding: 14px;
 }
 .vault-account {
@@ -902,8 +987,8 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .vault-account .va-origin { font-size: 12px; font-weight: 600; }
 .vault-account .va-email { font-size: 11px; color: var(--text-faint); }
 .vault-account .va-actions { margin-left: auto; display: flex; gap: 2px; }
-.vault-id-card .btn-sm { background: #2a2c33; border-color: rgba(255,255,255,0.14); color: #e8e4dd; }
-.vault-id-card .btn-sm:hover { background: #31343d; }
+.vault-id-card .btn-sm { background: var(--btn-raised-bg); border-color: var(--btn-raised-border); color: var(--btn-raised-ink); }
+.vault-id-card .btn-sm:hover { background: var(--btn-raised-hover); }
 .empty-note { text-align: center; color: var(--text-faint); font-size: 12px; padding: 22px 10px; line-height: 1.6; }
 
 /* strength meter */
@@ -972,6 +1057,17 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .ws-tag b { color: var(--text); font-weight: 650; }
 .switcher-empty { padding: 18px 12px; text-align: center; color: var(--text-faint); font-size: 12px; }
 .switcher-foot { padding: 8px 14px; border-top: 1px solid var(--border); color: var(--text-faint); font-size: 10.5px; }
+/* workspace palette (Ctrl+P): hue chip + name + active-tab context */
+.switcher-row .switcher-sub {
+  flex-shrink: 0; max-width: 38%; font-size: 11px;
+  color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* sidebar paging hint: >9 workspaces outgrow the number keys */
+.ws-paging-hint {
+  padding: 7px 4px 3px; text-align: center; user-select: none;
+  color: var(--text-faint); font-size: 10px; letter-spacing: .02em;
+}
+.ws-paging-hint b { color: var(--text-dim); font-weight: 600; }
 
 /* ---- Ctrl+Tab workspace cycler ---- */
 .cycler-ovr {
@@ -995,7 +1091,7 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .cycler-num {
   width: 26px; height: 26px; border-radius: 7px; flex-shrink: 0;
   display: flex; align-items: center; justify-content: center;
-  background: hsl(var(--h) 30% 24%); color: hsl(var(--h) 70% 74%);
+  background: hsl(var(--h) var(--h-tag-bg-s) var(--h-tag-bg-l)); color: hsl(var(--h) var(--h-tag-ink-s) var(--h-tag-ink-l));
   font-weight: 700; font-size: 12px;
 }
 .cycler-name { flex: 1; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1062,5 +1158,28 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .pill.accent { background: var(--accent-dim); color: var(--accent-strong); border: 1px solid var(--accent-line); border-radius: var(--radius-pill); padding: 1px 9px; font-size: 10.5px; }
 .pill.muted { background: var(--surface-2); color: var(--text-faint); border: 1px solid var(--border); border-radius: var(--radius-pill); padding: 1px 9px; font-size: 10.5px; }
 .row .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); flex-shrink: 0; }
-.row .dot.on { background: var(--success); box-shadow: 0 0 6px rgba(95, 189, 139, 0.6); }
+.row .dot.on { background: var(--success); box-shadow: 0 0 6px var(--success-line); }
 .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
+
+/* ============================================================
+   1.3.0: history manager (per-workspace, search + clear ranges)
+   ============================================================ */
+.hist-wrap { display: flex; flex-direction: column; gap: 10px; min-height: 300px; }
+.hist-tools { display: flex; align-items: center; gap: 10px; }
+.hist-search { flex: 1; }
+.hist-count { font-size: 11.5px; color: var(--text-faint); white-space: nowrap; }
+.hist-ranges-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.hist-ranges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.hist-ranges .hint { font-size: 11px; color: var(--text-faint); margin-right: 3px; }
+.hist-list { border: 1px solid var(--border); border-radius: 10px; max-height: 380px; min-height: 180px; overflow-y: auto; background: var(--surface-2); }
+.hist-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; cursor: pointer; border-bottom: 1px solid var(--border); }
+.hist-row:last-child { border-bottom: none; }
+.hist-row:hover { background: var(--surface-3); }
+.hist-main { flex: 1; min-width: 0; }
+.hist-title { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hist-url { font-size: 11px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hist-time { font-size: 11px; color: var(--text-faint); white-space: nowrap; }
+.hist-del { border: none; background: none; color: var(--text-faint); cursor: pointer; padding: 3px; border-radius: 6px; opacity: 0; transition: opacity 0.12s; display: flex; align-items: center; }
+.hist-row:hover .hist-del { opacity: 1; }
+.hist-del:hover { color: var(--danger); background: var(--danger-dim); }
+.hist-empty { padding: 30px 14px; text-align: center; }

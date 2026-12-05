@@ -85,6 +85,40 @@ export function flushAllTabs() {
   }
 }
 
+// ---------- idle suspension of hidden workspaces ----------
+// (beta.8) Every hidden workspace's webview is a live Chromium guest renderer
+// - heap, cache, timers, network. Nothing ever tore them down, so a long day
+// of opening workspaces and tabs accumulated dozens of resident guest
+// processes and the machine slowed down steadily. Now: a workspace you have
+// not looked at for WS_SUSPEND_AFTER_MS has its webviews torn down (the tab
+// list - url, title, favicon, pinned, active - survives untouched) and the
+// first switch back re-attaches lazily, exactly like an app restart restore.
+export const WS_SUSPEND_AFTER_MS = 5 * 60 * 1000;
+const idleSince = new Map();      // wsId -> timestamp it became hidden
+let sweepTimer = null;
+
+export function sweepIdleWorkspaces({ force = false, now = Date.now() } = {}) {
+  const active = S.getActiveWsId();
+  let suspended = 0;
+  for (const [id, c] of containers) {
+    if (id === active) continue;              // the visible workspace is never torn down
+    if (!c.views.size) continue;              // nothing live to suspend
+    if (!force && (now - (idleSince.get(id) || 0)) < WS_SUSPEND_AFTER_MS) continue;
+    for (const wv of c.views.values()) { try { wv.remove(); } catch { } }
+    c.views.clear();
+    for (const t of tabs.get(id) || []) { t.suspended = true; t.domReady = false; t.loading = false; }
+    idleSince.delete(id);
+    suspended++;
+  }
+  return suspended;
+}
+
+function initIdleSweep() {
+  if (sweepTimer) return;
+  sweepTimer = setInterval(() => { sweepIdleWorkspaces(); }, 60 * 1000);
+}
+
+
 // closed-tab stack (beta.7): Ctrl+Shift+T and the tab menu's "recently
 // closed" list draw from here. Internal pages are not worth reopening.
 const closedStacks = new Map();   // wsId -> [{url,title,favicon,pinned}]
@@ -180,6 +214,9 @@ function buildWebview(wsId, tab) {
 
   wv.addEventListener('dom-ready', () => {
     tab.domReady = true;
+    // re-apply this tab's zoom after a lazy re-attach (idle suspension / boot
+    // restore): the fresh guest process starts at factor 1
+    try { if (tab.zoom && tab.zoom !== 1) wv.setZoomFactor(tab.zoom); } catch { }
     bus.emit('page-dom-ready', { wsId, tabId: tab.id, tab, wv });
   });
   wv.addEventListener('did-navigate', () => {
@@ -261,7 +298,8 @@ function buildWebview(wsId, tab) {
     const showErrorPage = () => {
       const target = e.validatedURL || tab.url || safeUrl(wv);
       tab.lastError = { code: e.errorCode, desc: e.errorDescription };
-      const q = `pigeonhole://error?code=${encodeURIComponent(e.errorCode)}&desc=${encodeURIComponent(e.errorDescription || '')}&url=${encodeURIComponent(target)}`;
+      const theme = document.documentElement.dataset.theme || 'dark';
+      const q = `pigeonhole://error?code=${encodeURIComponent(e.errorCode)}&desc=${encodeURIComponent(e.errorDescription || '')}&url=${encodeURIComponent(target)}&theme=${theme}`;
       try { wv.loadURL(q); } catch { wv.setAttribute('src', q); }
     };
     // free-pool auto-heal: any NETWORK-flavoured failure on an auto-routed
@@ -407,10 +445,14 @@ export function goForward(wsId) { try { webviewOf(wsId)?.goForward(); } catch { 
 // Reload the ACTIVE tab. When a failed load parked the tab on the internal
 // error page, a plain reload() would reload the error page itself - exactly
 // the "reload button does nothing" complaint. Parse the failed URL back out
-// and navigate to THAT instead.
-export function reload(wsId) {
+// and navigate to THAT instead. { hard } bypasses the cache
+// (reloadIgnoringCache - Ctrl+Shift+R / Shift+F5 parity). A lazily-suspended
+// tab (its webview was never attached after boot) is attached first, so the
+// button always does something.
+export function reload(wsId, { hard = false } = {}) {
   const t = currentTab(wsId);
-  const wv = webviewOf(wsId, t);
+  let wv = webviewOf(wsId, t);
+  if (!wv && t) { ensureWebviews(wsId); wv = webviewOf(wsId, t); }
   if (!wv || !t) return;
   let cur = '';
   try { cur = wv.getURL() || ''; } catch { }
@@ -422,9 +464,16 @@ export function reload(wsId) {
     render(wsId);
     return;
   }
-  try { wv.reload(); } catch {
+  // immediate visible feedback: the click registers before the guest even
+  // starts navigating (did-start-loading clears it again on the real load)
+  t.loading = true;
+  render(wsId);
+  try {
+    if (hard && typeof wv.reloadIgnoringCache === 'function') wv.reloadIgnoringCache();
+    else wv.reload();
+  } catch {
     // the webview is not interactive yet (still attaching): re-apply src
-    try { wv.setAttribute('src', t.url || NTP(wsId)); } catch { }
+    try { wv.setAttribute('src', errorTarget(t.url) || t.url || NTP(wsId)); } catch { }
   }
 }
 
@@ -473,7 +522,12 @@ export function getZoom(wsId) { return currentTab(wsId)?.zoom || 1; }
 // ---------- workspace switching ----------
 export function switchWorkspace(wsId, { fromBoot = false } = {}) {
   if (!S.ws(wsId)) return;
+  const prev = S.getActiveWsId();
   S.setActiveWsId(wsId);
+  // the workspace we leave behind starts its idle clock; the one we enter
+  // stops it (suspend timing only, the container classes follow below)
+  if (prev && prev !== wsId) idleSince.set(prev, Date.now());
+  idleSince.delete(wsId);
   for (const [id, c] of containers) c.root.classList.toggle('active', id === wsId);
   // containers of workspaces never opened yet
   const w = S.ws(wsId);
@@ -515,6 +569,15 @@ export function render(wsId) {
   // a drag in progress owns the strip; rebuilding it mid-drag would detach
   // the dragged element from the DOM under the pointer
   if (drag && drag.wsId === wsId && drag.moved) return;
+  // (beta.8) the strip is GLOBAL and shows the ACTIVE workspace's tabs only.
+  // Background workspaces' webviews stay alive and keep firing events
+  // (did-navigate, title/favicon updates, loading states); letting them call
+  // this with their own wsId repainted the visible strip with the WRONG
+  // workspace's tabs - "tabs are buggy between workspaces". Their model
+  // updates (url/title/favicon/loading on the tab objects) still land; the
+  // strip simply does not repaint for a workspace nobody is looking at, and
+  // switchWorkspace() re-renders it on entry.
+  if (wsId !== S.getActiveWsId()) return;
   const strip = qs('#tabstrip');
   const l = tabs.get(wsId) || [];
   strip.replaceChildren();
@@ -688,3 +751,4 @@ function tabMenu(e, wsId, tabId) {
   showMenu(e.clientX, e.clientY, items);
 }
 initTabDrag();
+initIdleSweep();

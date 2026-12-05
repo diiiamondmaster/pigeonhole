@@ -61,6 +61,7 @@ function buildAppMenu(getWindow) {
         S('&Back', 'back', 'Alt+Left'),
         S('&Forward', 'forward', 'Alt+Right'),
         S('&Reload', 'reload', 'CmdOrCtrl+R'),
+        S('Re&load (ignore cache)', 'hard-reload', 'CmdOrCtrl+Shift+R'),
         { type: 'separator' },
         S('Zoom &In', 'zoom-in', 'CmdOrCtrl+Plus'),
         S('Zoom &Out', 'zoom-out', 'CmdOrCtrl+-'),
@@ -78,6 +79,7 @@ function buildAppMenu(getWindow) {
     {
       label: '&Workspaces',
       submenu: [
+        S('Quick &switcher…', 'ws-switcher', 'CmdOrCtrl+P'),
         S('Next workspace (MR&U)', 'cycle-ws', 'CmdOrCtrl+Tab'),
         S('Previous workspace (MRU)', 'cycle-ws-back', 'CmdOrCtrl+Shift+Tab'),
         { type: 'separator' },

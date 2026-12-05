@@ -1,0 +1,221 @@
+#!/usr/bin/env node
+// Workspace-switch integrity + idle-suspension E2E (run 12B, v1.3.0-beta.8).
+// Owner-reported: "tabs are sometimes buggy between workspaces and do not
+// properly show what each workspace actually has open when switching", and
+// "substantial slow-downs over long term usage".
+//   SW1 the strip shows the ACTIVE workspace across real switch cycles while
+//       a background workspace's page keeps firing title/loading events
+//   SW2 the chatty background page never repaints the visible strip (the
+//       reported bug: render(bgWs) painted the WRONG workspace's tabs)
+//   SW3 creating a tab in a BACKGROUND workspace leaves the strip alone
+//   SW4 sweepIdleWorkspaces({force}) tears hidden workspaces' webviews down
+//       (views cleared, DOM webview count drops, tabs suspended, metadata kept)
+//   SW5 the ACTIVE workspace is never swept
+//   SW6 switching back after suspension re-attaches (views rebuilt, page
+//       reloads, strip correct from preserved metadata)
+//   SW7 per-tab zoom survives a suspend/resume cycle
+//   SW8 source tripwires: render() active-ws guard, exported threshold,
+//       switchWorkspace idle bookkeeping, sweep interval, dom-ready zoom re-apply
+import http from 'http';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { spawn } from 'child_process';
+import { chromium } from 'playwright';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const APP_PORT = 8193;
+const CDP_PORT = 9273;
+const CFG = '/tmp/wssync-cfg';
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+
+let pass = 0, fail = 0;
+const check = (name, cond, detail = '') => {
+  if (cond) { pass++; console.log(`  ok   ${name}`); }
+  else { fail++; console.log(`  FAIL ${name}${detail ? '  [' + String(detail).slice(0, 300) + ']' : ''}`); }
+};
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+// server: /chatty self-updates its title forever (page-title-updated storm);
+// /mark marks its body; everything else serves the app dir
+const srv = http.createServer((req, res) => {
+  const rel = decodeURIComponent((req.url || '/').split('?')[0]);
+  if (rel.startsWith('/chatty')) {
+    res.setHeader('content-type', 'text/html; charset=utf-8');
+    res.setHeader('cache-control', 'no-store');
+    res.end(`<!doctype html><html><head><title>chatty</title></head><body>
+      <div id="n">0</div><div id="mark">CHATTY</div><script>
+      let n = 0; setInterval(() => { n++; document.getElementById('n').textContent = n;
+        document.title = 'chatty-' + (n % 4); }, 250);
+      </script></body></html>`);
+    return;
+  }
+  if (rel.startsWith('/mark')) {
+    res.setHeader('content-type', 'text/html; charset=utf-8');
+    res.setHeader('cache-control', 'no-store');
+    res.end(`<!doctype html><html><body><div id="n">0</div><div id="mark">${rel.slice(1)}</div><script>
+      let n = 0; setInterval(() => { n++; document.getElementById('n').textContent = n; }, 400);
+      </script></body></html>`);
+    return;
+  }
+  try {
+    const file = rel === '/' ? 'index.html' : path.join(ROOT, 'app', path.normalize(rel));
+    if (!file.startsWith(path.join(ROOT, 'app'))) { res.statusCode = 403; return res.end(); }
+    res.setHeader('content-type', MIME[path.extname(file)] || 'application/octet-stream');
+    res.end(fs.readFileSync(file));
+  } catch { res.statusCode = 404; res.end('nf'); }
+});
+
+async function bootApp() {
+  fs.rmSync(CFG, { recursive: true, force: true });
+  const env = {
+    ...process.env,
+    PH_E2E: '1', PH_POOL_OFF: '1', PH_APP_URL: `http://127.0.0.1:${APP_PORT}/index.html`,
+    XDG_CONFIG_HOME: CFG, DISPLAY: process.env.DISPLAY || ':96', ELECTRON_ENABLE_LOGGING: '1'
+  };
+  const elec = spawn(path.join(ROOT, 'node_modules/electron/dist/electron'), [ROOT, '--serve-dev', `--remote-debugging-port=${CDP_PORT}`, '--no-sandbox', '--enable-unsafe-swiftshader'], { env, stdio: ['ignore', 'ignore', 'ignore'] });
+  const t0 = Date.now();
+  let browser = null;
+  while (!browser) {
+    try { browser = await chromium.connectOverCDP(`http://127.0.0.1:${CDP_PORT}`); }
+    catch { if (Date.now() - t0 > 40000) throw new Error('electron never came up'); await sleep(400); }
+  }
+  let page = null;
+  while (!page) {
+    for (const ctx of browser.contexts()) for (const p of ctx.pages()) if (p.url().startsWith(`http://127.0.0.1:${APP_PORT}`)) page = p;
+    if (!page) await sleep(300);
+  }
+  await page.waitForTimeout(2500);
+  return { browser, page, elec };
+}
+
+async function main() {
+  await new Promise(r => srv.listen(APP_PORT, '127.0.0.1', r));
+  const { browser, page, elec } = await bootApp();
+  const exited = new Promise(r => elec.on('exit', () => r(true)));
+  const ev = (fn, ...args) => page.evaluate(fn, ...args);
+
+  const newWs = () => ev(async () => {
+    const { refresh } = await import('/js/state.js');
+    const { id } = await window.pigeonhole.workspaces.create({});
+    await refresh();
+    return id;
+  });
+  const openIn = (wsId, url) => ev(async ([wsId, url]) => {
+    const Tabs = await import('/js/tabs.js');
+    Tabs.createTab(wsId, { url, active: true });
+    return true;
+  }, [wsId, url]);
+  const switchTo = (wsId) => ev(async ([wsId]) => {
+    const Tabs = await import('/js/tabs.js');
+    Tabs.switchWorkspace(wsId);
+    return true;
+  }, [wsId]);
+  const tabIds = (wsId) => ev(async ([wsId]) => {
+    const Tabs = await import('/js/tabs.js');
+    return Tabs.list(wsId).map(t => t.id);
+  }, [wsId]);
+  const stripIds = () => ev(() => [...document.querySelectorAll('#tabstrip .tab')].map(t => t.getAttribute('data-tab')));
+  const domWebviews = () => ev(() => document.querySelectorAll('webview').length);
+  const viewsOf = (wsId) => ev(async ([wsId]) => {
+    const Tabs = await import('/js/tabs.js');
+    return Tabs.containerFor(wsId).views.size;
+  }, [wsId]);
+
+  console.log('\n== SW1/SW2. strip integrity across switches with a chatty background ==');
+  const wsA = await newWs();
+  const wsB = await newWs();
+  await openIn(wsA, `http://127.0.0.1:${APP_PORT}/chatty`);
+  await openIn(wsB, `http://127.0.0.1:${APP_PORT}/markB`);
+  await switchTo(wsA); await sleep(1000);
+  await switchTo(wsB); await sleep(1500);   // A chatters in the background the whole time
+  const s1 = await stripIds(), bTabs = await tabIds(wsB), aTabs = await tabIds(wsA);
+  check('SW2 the chatty background ws never repaints the visible strip (strip == active B)', s1.length === bTabs.length && s1.every((id, i) => id === bTabs[i]), JSON.stringify({ strip: s1, b: bTabs, a: aTabs }));
+  await switchTo(wsA); await sleep(700);
+  const s2 = await stripIds();
+  check('SW1a strip follows the ACTIVE ws on switch-in (now A)', s2.length === aTabs.length && s2.every((id, i) => id === aTabs[i]), JSON.stringify(s2));
+  await switchTo(wsB); await sleep(700);
+  const s3 = await stripIds();
+  check('SW1b and back to B again', s3.length === bTabs.length && s3.every((id, i) => id === bTabs[i]), JSON.stringify(s3));
+
+  console.log('\n== SW3. background tab creation leaves the strip alone ==');
+  const stripBefore = await stripIds();
+  await ev(async ([wsA, url]) => {
+    const Tabs = await import('/js/tabs.js');
+    Tabs.openInWorkspace(wsA, url, { focus: false });
+    return true;
+  }, [wsA, `http://127.0.0.1:${APP_PORT}/markBg`]);
+  await sleep(500);
+  const stripAfter = await stripIds();
+  const aTabsNow = await tabIds(wsA);
+  check('SW3 the strip did not repaint (still B, the active ws)', JSON.stringify(stripAfter) === JSON.stringify(stripBefore), JSON.stringify({ before: stripBefore, after: stripAfter }));
+  check('SW3b the background tab EXISTS in its own workspace (A grew to 2)', aTabsNow.length === 2, JSON.stringify(aTabsNow));
+
+  console.log('\n== SW4/SW5. idle suspension of hidden workspaces ==');
+  const beforeViewsA = await viewsOf(wsA), beforeDoms = await domWebviews();
+  const suspended = await ev(async () => {
+    const Tabs = await import('/js/tabs.js');
+    return Tabs.sweepIdleWorkspaces({ force: true });
+  });
+  const afterViewsA = await viewsOf(wsA), afterDoms = await domWebviews();
+  const bViews = await viewsOf(wsB);
+  const aModel = await ev(async ([wsA]) => {
+    const Tabs = await import('/js/tabs.js');
+    return Tabs.list(wsA).map(t => ({ url: t.url, title: t.title, suspended: !!t.suspended, active: !!t.active }));
+  }, [wsA]);
+  check('SW4 force sweep reported the hidden workspace suspended', suspended >= 1, String(suspended));
+  check('SW4b hidden ws views torn down (views map emptied)', beforeViewsA > 0 && afterViewsA === 0, `${beforeViewsA} -> ${afterViewsA}`);
+  check('SW4c every hidden ws swept - only the ACTIVE ws keeps DOM webviews', afterDoms === bViews, `${beforeDoms} -> ${afterDoms}; active ws has ${bViews} views`);
+  check('SW4d the ACTIVE workspace kept its views (never swept)', bViews >= 1, String(bViews));
+  check('SW4e suspended tabs keep url+title metadata', aModel.length === 2 && aModel.every(t => /mark|chatty/.test(t.url)) && aModel.every(t => t.suspended === true), JSON.stringify(aModel));
+
+  console.log('\n== SW6/SW7. switch back after suspension re-attaches ==');
+  await switchTo(wsA); await sleep(1500);
+  const backViews = await viewsOf(wsA);
+  const domsBack = await domWebviews();
+  check('SW6a views rebuilt on entry', backViews === 2, String(backViews));
+  check('SW6b DOM webviews restored', domsBack === afterDoms + 2, `${afterDoms} + 2 -> ${domsBack}`);
+  const reattached = await ev(async ([wsA]) => {
+    const Tabs = await import('/js/tabs.js');
+    const t = Tabs.list(wsA).find(t => t.active);
+    return { url: t.url, title: t.title, domReady: t.domReady, n: await Tabs.webviewOf(wsA, t).executeJavaScript('document.getElementById("n")?.textContent || ""', false) };
+  }, [wsA]);
+  check('SW6c the re-attached tab actually reloaded (page alive)', reattached.n !== '' && reattached.domReady === true, JSON.stringify(reattached));
+  const stripAfterResume = await stripIds();
+  const aTabs2 = await tabIds(wsA);
+  check('SW6d the strip shows the resumed ws correctly from metadata', stripAfterResume.length === aTabs2.length && stripAfterResume.every((id, i) => id === aTabs2[i]), JSON.stringify(stripAfterResume));
+
+  // zoom across a suspend/resume cycle
+  await ev(async ([wsA]) => {
+    const Tabs = await import('/js/tabs.js');
+    Tabs.setZoom(wsA, 1.2);
+    return true;
+  }, [wsA]);
+  await switchTo(wsB); await sleep(300);
+  await ev(async () => { const Tabs = await import('/js/tabs.js'); return Tabs.sweepIdleWorkspaces({ force: true }); });
+  await switchTo(wsA); await sleep(1200);
+  const zoomState = await ev(async ([wsA]) => {
+    const Tabs = await import('/js/tabs.js');
+    const t = Tabs.list(wsA).find(t => t.active);
+    let factor = null;
+    try { factor = await Tabs.webviewOf(wsA, t).getZoomFactor(); } catch { }
+    return { model: Tabs.getZoom(wsA), factor };
+  }, [wsA]);
+  check('SW7 per-tab zoom survives suspension (model + guest factor)', Math.abs(zoomState.model - 1.2) < 0.01 && zoomState.factor && Math.abs(zoomState.factor - 1.2) < 0.01, JSON.stringify(zoomState));
+
+  console.log('\n== SW8. source tripwires ==');
+  const src = fs.readFileSync(path.join(ROOT, 'app/js/tabs.js'), 'utf8');
+  check('SW8a render() guards on the ACTIVE workspace (the strip is global)', src.includes('if (wsId !== S.getActiveWsId()) return;'));
+  check('SW8b the 5-minute threshold is exported', src.includes('export const WS_SUSPEND_AFTER_MS = 5 * 60 * 1000'));
+  check('SW8c switchWorkspace books the left-behind ws as idle', src.includes('idleSince.set(prev, Date.now());'));
+  check('SW8d the 60s sweep interval is registered at module init', /initIdleSweep\(\);\s*$/m.test(src) && src.includes('setInterval(() => { sweepIdleWorkspaces(); }, 60 * 1000)'));
+  check('SW8e dom-ready re-applies the tab zoom after lazy re-attach', /dom-ready[\s\S]{0,400}setZoomFactor\(tab\.zoom\)/.test(src));
+  check('SW8f the persisted tab payload never carries suspension state', src.includes('id: t.id, url: t.url, title: t.title, favicon: t.favicon, active: t.active, pinned: !!t.pinned') && !src.includes('suspended: t.suspended'));
+  check('SW8g the app stayed alive through the whole suite', (await Promise.race([exited, sleep(50).then(() => false)])) === false);
+
+  console.log(`\n== wssync suite: ${pass} passed, ${fail} failed ==`);
+  try { srv.close(); } catch { }
+  try { elec.kill('SIGKILL'); } catch { }
+  process.exit(fail ? 1 : 0);
+}
+main().catch(e => { console.error('CRASH:', e); process.exit(2); });

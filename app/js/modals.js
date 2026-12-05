@@ -357,6 +357,12 @@ export async function settingsModal(activeTab = 'general') {
     },
 
     appearance: () => el('div', {},
+      section('Theme',
+        field('Color scheme',
+          el('div', { class: 'seg' }, [['system', 'System'], ['dark', 'Dark'], ['light', 'Light']].map(([k, l]) =>
+            el('button', { class: st.theme === k ? 'on accent' : '', text: l, onclick: async () => { await PH().settings.set({ theme: k }); await S.refresh(); applyUiFromChrome(); settingsModal('appearance'); } }))),
+          'System follows your OS and flips live. Chrome, sidebar, modals, the new tab page and error pages all follow.'),
+        el('p', { style: { fontSize: '11.5px', color: 'var(--text-faint)', lineHeight: '1.55' }, text: 'Pages on the web are never recolored - only Pigeonhole\u2019s own chrome and internal pages.' })),
       section('Scale',
         field('Interface scale',
           el('div', { class: 'seg' }, [['compact', 'Compact'], ['normal', 'Normal'], ['large', 'Large']].map(([k, l]) =>
@@ -518,8 +524,8 @@ export async function wsSettingsModal(wsId, opts = {}) {
     hues.map(h => el('button', {
       style: {
         width: '30px', height: '30px', borderRadius: '9px', cursor: 'pointer',
-        background: `hsl(${h} 26% 22%)`, border: w.hue === h ? `2px solid hsl(${h} 60% 55%)` : '1px solid var(--border-strong)',
-        boxShadow: w.hue === h ? `0 0 0 3px hsl(${h} 60% 52% / .25)` : 'none'
+        background: `hsl(${h} var(--h-tile-bg-s) var(--h-tile-bg-l))`, border: w.hue === h ? `2px solid hsl(${h} var(--h-tile-active-border-s) var(--h-tile-active-border-l))` : '1px solid var(--border-strong)',
+        boxShadow: w.hue === h ? `0 0 0 3px hsl(${h} var(--h-tile-ring-s) var(--h-tile-ring-l) / .25)` : 'none'
       },
       title: 'Tile colour', onclick: async () => { await PH().workspaces.setHue(w.id, h); await S.refresh(); renderSidebar(); wsSettingsModal(wsId); }
     })));
@@ -721,6 +727,26 @@ export async function wsSettingsModal(wsId, opts = {}) {
     proxyFields.querySelectorAll('input, button, select').forEach(x => { x.disabled = mode === 'custom'; });
   }
 
+  // ---------- per-workspace user agent override (1.3.0) ----------
+  const uaOriginal = typeof w.userAgent === 'string' ? w.userAgent : '';
+  const uaIn = el('input', { class: 'input mono', maxlength: 500, placeholder: 'empty = the default Chromium identity', value: uaOriginal });
+  const uaReset = el('button', {
+    class: 'btn btn-sm', text: 'Reset to default',
+    title: 'Clears the override and reloads this workspace on the default identity',
+    onclick: async () => {
+      uaIn.value = '';
+      await PH().workspaces.setUserAgent(w.id, '');
+      await S.refresh();
+      toast({ title: `Workspace ${w.num} is back on the default user agent`, type: 'success', ic: 'check' });
+    }
+  });
+  const uaSection = section('User agent',
+    el('div', { style: { fontSize: '11px', color: 'var(--text-faint)', marginBottom: '10px' }, text: 'Optional: send a different browser identity from this workspace only. Sites see the string you paste instead of Pigeonhole\u2019s Chromium signature - handy when a provider distrusts unusual browsers. Cookies, storage and every other isolation layer are unaffected.' }),
+    uaIn,
+    el('div', { class: 'row', style: { marginTop: '8px', flexWrap: 'wrap', gap: '8px', alignItems: 'center' } },
+      uaReset,
+      el('span', { class: 'hint', style: { margin: '0' }, text: 'Applies on Save - the open tab reloads so the new identity is sent immediately.' })));
+
   // ---------- mail backup files captured for this workspace ----------
   const fmtBytes = (b) => b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : (b >= 1024 ? Math.round(b / 1024) + ' KB' : b + ' B');
   const backupsSection = section('Mail backup files',
@@ -769,6 +795,7 @@ export async function wsSettingsModal(wsId, opts = {}) {
         `Shown in the sidebar tooltip and the top bar. Default: “Workspace ${w.num}”${w.identity ? ` - currently named after ${w.identity.email}` : ''}.`),
       section('Tile colour', colorDots),
       netSection,
+      uaSection,
       backupsSection,
       section('Danger zone',
         el('div', { class: 'row', style: { flexWrap: 'wrap', gap: '8px' } },
@@ -826,6 +853,17 @@ export async function wsSettingsModal(wsId, opts = {}) {
             // make sure an exit actually landed even if the panel's first try
             // failed while the modal was open
             try { await PH().workspaces.setProxyMode(w.id, 'auto', regionSel.value || 'any'); } catch { }
+          }
+          // per-workspace user agent: saved only when the field changed
+          // (the Reset button applies its clear immediately)
+          const uaVal = uaIn.value.replace(/[\r\n\0]/g, '').trim().slice(0, 500);
+          if (uaVal !== uaOriginal) {
+            await PH().workspaces.setUserAgent(w.id, uaVal);
+            toast({
+              title: uaVal ? `Workspace ${w.num} now sends a custom user agent` : `Workspace ${w.num} is back on the default user agent`,
+              sub: uaVal ? 'The open tab reloads so the new identity is sent right away.' : undefined,
+              type: 'success', ic: 'check', timeout: 5000
+            });
           }
           await S.refresh(); renderSidebar(); bus.emit('chrome-updated');
         }

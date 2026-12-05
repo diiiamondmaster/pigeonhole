@@ -10,12 +10,13 @@ import { initToolbar, syncAddr, syncNav, toggleFind } from './toolbar.js';
 import { initIdentity, syncFillBtn } from './identity.js';
 import { initVault, openVault, closeVault } from './vault.js';
 import { settingsModal, wsSettingsModal } from './modals.js';
+import { historyModal } from './history.js';
 import { toast, downloadToast } from './toasts.js';
 import { closeWizard } from './wizard.js';
 import { handleUpdateEvent, checkUpdates } from './updates.js';
 import { initExtPanel, toggleExtPanel, updateAdsBadge, openShieldMenu } from './extpanel.js';
 import { showMenu } from './ctxmenu.js';
-import { openSwitcher } from './switcher.js';
+import { openSwitcher, openWsSwitcher } from './switcher.js';
 import { cycleWorkspace } from './cycler.js';
 import { readerToggle, pipToggle } from './pagefx.js';
 import { initLock, setLocked } from './lock.js';
@@ -60,6 +61,9 @@ async function boot() {
   initLock();
   initTrafficChip();
   applyUiPrefs();
+  // OS theme flips while running: re-resolve in 'system' mode (applyUiPrefs
+  // reads the media query fresh on every call)
+  matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => applyUiPrefs());
   renderSidebar();
   renderTopbar();
   renderStatusbar();
@@ -86,6 +90,10 @@ async function boot() {
 // ---------- appearance prefs (Settings > Appearance) ----------
 function applyUiPrefs() {
   const st = S.settings();
+  // theme: 'system' follows the OS via matchMedia (live), 'dark'/'light' explicit
+  const lightOS = matchMedia('(prefers-color-scheme: light)').matches;
+  const theme = st.theme === 'system' ? (lightOS ? 'light' : 'dark') : (st.theme === 'light' ? 'light' : 'dark');
+  document.documentElement.dataset.theme = theme;
   // whole-chrome zoom: compact 90% / large 110%
   const factor = ({ compact: 0.9, large: 1.1 })[st.uiScale] || 1;
   document.body.style.zoom = factor !== 1 ? String(factor) : '';
@@ -255,27 +263,54 @@ function handleEvent({ type, payload }) {
     // reloads under the user's cursor.
     if (payload.wsId && payload.wsId === S.getActiveWsId() && payload.reload !== false) Tabs.reload(payload.wsId);
     S.refresh().then(() => { renderTopbar(); renderStatusbar(); });
+  } else if (type === 'ua-applied') {
+    // this workspace's browser identity changed live. A session-level UA
+    // change alone does not reach guests that already exist, so the resolved
+    // identity (override or the default) is stamped onto every live webview
+    // of the workspace first - then the open tab reloads and the new identity
+    // is sent from the very next navigation.
+    try {
+      const c = Tabs.containerFor(payload.wsId);
+      if (c && payload.userAgent) for (const wv of c.views.values()) wv.setUserAgent(payload.userAgent);
+    } catch { }
+    if (payload.wsId && payload.wsId === S.getActiveWsId()) Tabs.reload(payload.wsId);
+    S.refresh();
   } else if (type === 'pool-rotation') {
     // the supervisor swapped this workspace's exit on its own
     S.refresh().then(() => { renderTopbar(); renderStatusbar(); });
     // tabs parked on the error page by the dead exit get their real target
     // reloaded through the new one - rendered pages never reloaded at all
     if (payload.wsId) Tabs.retryFailedTabs(payload.wsId);
-    if (payload.wsId && payload.wsId === S.getActiveWsId()) {
-      const old = payload.old || {};
-      const neu = payload.proxy || {};
-      if (payload.reason === 'dead') {
-        toast({
-          title: 'Exit replaced automatically',
-          sub: `${old.host || 'the old exit'}:${old.port || ''} stopped responding - traffic now leaves via ${neu.host}:${neu.port}${neu.country ? ' (' + neu.country + ')' : ''}. Pages kept working.`,
-          type: 'info', ic: 'globe', timeout: 6000
-        });
-      } else if (payload.reason === 'upgrade') {
-        toast({
-          title: 'Exit upgraded',
-          sub: `Swapped ${old.host || 'the old exit'}:${old.port || ''} for a better verified exit (${neu.host}:${neu.port}${neu.country ? ', ' + neu.country : ''}${neu.latencyMs ? ', ' + neu.latencyMs + ' ms' : ''}). Pages kept working.`,
-          type: 'success', ic: 'globe', timeout: 6000
-        });
+    // EVERY rotation reports, not just the active workspace's (the owner
+    // complaint: background swaps were invisible, so the notifier looked
+    // dead). The toast names the workspace so a background one reads
+    // naturally; the active one keeps the old phrasing.
+    if (payload.wsId) {
+      const w = S.ws(payload.wsId);
+      if (w) {
+        const old = payload.old || {};
+        const neu = payload.proxy || {};
+        const via = `${neu.host}:${neu.port}${neu.country ? ' (' + neu.country + ')' : ''}`;
+        const who = payload.wsId === S.getActiveWsId() ? '' : `Workspace ${w.num}: `;
+        if (payload.reason === 'dead') {
+          toast({
+            title: `${who}Exit replaced automatically`,
+            sub: `${old.host || 'the old exit'}:${old.port || ''} stopped responding - traffic now leaves via ${via}. Pages kept working.`,
+            type: 'info', ic: 'globe', timeout: 6000
+          });
+        } else if (payload.reason === 'blocked') {
+          toast({
+            title: `${who}Exit retired (blocked country)`,
+            sub: `${old.host || 'the old exit'}:${old.port || ''} answers from a blacklisted country - traffic now leaves via ${via}. Pages kept working.`,
+            type: 'info', ic: 'globe', timeout: 6000
+          });
+        } else if (payload.reason === 'upgrade') {
+          toast({
+            title: `${who}Exit upgraded`,
+            sub: `Swapped ${old.host || 'the old exit'}:${old.port || ''} for a better verified exit (${via}${neu.latencyMs ? ', ' + neu.latencyMs + ' ms' : ''}). Pages kept working.`,
+            type: 'success', ic: 'globe', timeout: 6000
+          });
+        }
       }
     }
   } else if (type === 'backup-captured') {
@@ -357,6 +392,7 @@ export function runAction(action, extra = {}) {
     case 'close-tab': { const t = Tabs.currentTab(wsId); if (t) Tabs.closeTab(wsId, t.id); break; }
     case 'focus-address': { const a = qs('#addr'); a.focus(); a.select(); break; }
     case 'reload': Tabs.reload(wsId); break;
+    case 'hard-reload': Tabs.reload(wsId, { hard: true }); break;
     case 'back': Tabs.goBack(wsId); break;
     case 'forward': Tabs.goForward(wsId); break;
     case 'home': Tabs.navigate(wsId, `pigeonhole://newtab?ws=${wsId}`); break;
@@ -366,6 +402,8 @@ export function runAction(action, extra = {}) {
     case 'prev-tab': cycleTab(-1); break;
     case 'new-workspace': newWorkspace(); break;
     case 'tab-switcher': openSwitcher(); break;
+    case 'ws-switcher': openWsSwitcher(); break;
+    case 'history': historyModal(wsId); break;
     case 'cycle-ws': cycleWorkspace(1); break;
     case 'cycle-ws-back': cycleWorkspace(-1); break;
     case 'undo-close': { const r = Tabs.undoClose(wsId); if (!r) toast({ title: 'Nothing to reopen', sub: 'No recently closed tab in this workspace.', type: 'info', ic: 'info', timeout: 2500 }); break; }
@@ -408,9 +446,12 @@ function onChromeKey(e) {
   if (c && !a && k === 't') { e.preventDefault(); runAction('new-tab'); }
   else if (c && !a && k === 'w') { e.preventDefault(); runAction('close-tab'); }
   else if (c && !a && k === 'l') { e.preventDefault(); runAction('focus-address'); }
+  else if (c && s && !a && k === 'r' && !inField) { e.preventDefault(); runAction('hard-reload'); }
   else if (c && !a && k === 'r' && !inField) { e.preventDefault(); runAction('reload'); }
   else if (c && !a && k === 'f') { e.preventDefault(); runAction('find'); }
   else if (c && !a && k === 'k') { e.preventDefault(); runAction('tab-switcher'); }
+  else if (c && !a && k === 'p') { e.preventDefault(); runAction('ws-switcher'); }
+  else if (c && !a && k === 'h') { e.preventDefault(); runAction('history'); }
   else if (c && s && k === 't') { e.preventDefault(); runAction('undo-close'); }
   else if (c && s && k === 'l') { e.preventDefault(); runAction('lock'); }
   else if (c && s && k === 'n') { e.preventDefault(); runAction('new-workspace'); }
@@ -429,17 +470,19 @@ function onChromeKey(e) {
   else if (a && !c && /^[0-9]$/.test(k)) { e.preventDefault(); runAction('ws-switch', { n: k === '0' ? 10 : Number(k) }); }
   else if (c && e.altKey && k === 'r') { e.preventDefault(); runAction('reader'); }
   else if (c && e.altKey && k === 'p') { e.preventDefault(); runAction('pip'); }
-  else if (!c && !a && k === 'f5' && !inField) { e.preventDefault(); runAction('reload'); }
+  else if (!c && !a && k === 'f5' && !inField) { e.preventDefault(); runAction(s ? 'hard-reload' : 'reload'); }
   else if (!c && !a && k === 'f11') { e.preventDefault(); runAction('fullscreen'); }
 }
 
 // top bar buttons
 qs('#vaultBtn').innerHTML = icon('key', 17);
+qs('#historyBtn').innerHTML = icon('history', 16);
 qs('#settingsBtn').innerHTML = icon('gear', 17);
 qs('#shieldBtn').innerHTML = icon('shield', 17) + '<span class="count-badge hidden"></span>';
 qs('#extBtn').innerHTML = icon('puzzle', 17);
 qs('#fsBtn').innerHTML = icon('expand', 16);
 qs('#vaultBtn').addEventListener('click', () => runAction('vault'));
+qs('#historyBtn').addEventListener('click', () => runAction('history'));
 qs('#settingsBtn').addEventListener('click', () => settingsModal());
 qs('#fsBtn').addEventListener('click', () => runAction('fullscreen'));
 qs('#logoBtn')?.addEventListener('click', () => settingsModal('about'));

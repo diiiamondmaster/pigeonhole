@@ -30,6 +30,13 @@ point of view, two unrelated browsers on the same screen.
 - **Tabs of inactive workspaces stay alive** (hidden webview elements keep
   running), but after an app restart webviews re-attach lazily - only when a
   workspace is first opened - so startup stays fast with many workspaces.
+  The same lazy re-attach now also happens at runtime: a workspace you have
+  not looked at for five minutes has its webviews torn down (the tab list -
+  urls, titles, favicons, pins - survives untouched) and its pages reload
+  when you switch back to it. A long session of opening workspaces and tabs
+  used to keep every guest renderer process alive for the whole day, which
+  steadily slowed the machine down; now the resident cost is bounded by what
+  you are actually looking at.
 
 ## The chrome renderer
 
@@ -50,6 +57,25 @@ point of view, two unrelated browsers on the same screen.
 The renderer has **no Node access** (`contextIsolation` on, `nodeIntegration`
 off). Everything it does goes through `preload.js`, which exposes a narrow
 `window.pigeonhole` API over `ipcRenderer.invoke`.
+
+## Workspaces sleep when hidden (v1.3.0-beta.8+)
+
+A workspace nobody looks at still costs real memory: every tab of every
+workspace kept a live Chromium guest renderer - heap, cache, timers - for
+as long as the app ran, which is why long days used to slow the machine
+down. Since 1.3.0-beta.8 a hidden workspace goes to sleep after five idle
+minutes: a sweep runs once a minute and tears its webviews down, leaving
+only the workspace's session (cookies, logins, identity) and its tab list
+(urls, titles, favicons, pins) in memory.
+
+The first switch back to a sleeping workspace re-attaches its tabs the
+same way an app-restart restore does: the tab strip comes back intact,
+pages load fresh, per-tab zoom is preserved. Sessions are never part of
+the teardown - a sleeping workspace does not get logged out, and its
+identity / user-agent / network settings are untouched. If you return to
+a workspace and see its tabs reloading, that is the sleep doing its job,
+not data loss. Memory now tracks what you are actually looking at instead
+of everything you have ever opened.
 
 ## The form engine
 
@@ -122,6 +148,14 @@ so every decision below is made on measured, real-world quality.
   at 35), +18 / +8 for same country / same region as you, and -10 when
   measured throughput falls below ~30 KB/s. Assignments, rotations and
   standbys all order by score.
+- **Country blacklist.** Russian exits are banned (owner policy,
+  2026-12-04: they are blocked by most sites and useless in practice). The
+  blacklist is enforced at every door - admission (a candidate whose geo
+  resolves onto the blacklist is never even probed), the pool cache (old
+  entries never come back), assignment, and the supervisor (an exit that was
+  already assigned from an earlier build is retired on the first sweep and
+  swapped for a clean one, without reloading pages). The list defaults to
+  `RU` and is extensible via `PH_POOL_BLOCK_COUNTRIES`.
 - **Proximity.** Your country is detected once a day by a direct,
   unproxied call (Cloudflare trace or ip-api) and cached to disk - it feeds
   the score and the *Nearby region only* preference; it is never sent

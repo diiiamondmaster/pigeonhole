@@ -1,5 +1,181 @@
 # Changelog
 
+## 1.3.0-beta.8 - 2026-12-04 (beta channel)
+
+**The second owner-reported-bug release: the tab strip lies between
+workspaces no more, and long sessions stop slowing down.** Two fixes:
+
+- **The tab strip now always shows the workspace you are actually in.**
+  Background workspaces' pages stay alive and keep firing events (navigations,
+  title and favicon updates, loading states) - and each of those events
+  repainted the one global tab strip with *that background workspace's*
+  tabs. Depending on timing you could switch into a workspace and see
+  another one's tabs sitting in the strip; sometimes they even swapped back
+  on their own. The strip now repaints for the active workspace only
+  (model updates in the background still land; the strip re-renders the
+  moment you switch in).
+- **Hidden workspaces sleep after five minutes.** Nothing ever tore a
+  hidden workspace's webviews down: every tab of every workspace you ever
+  opened kept a live Chromium guest renderer process - heap, cache, timers -
+  for the whole session, so the machine steadily slowed down the longer the
+  day went. Now a workspace idle for five minutes has its webviews torn
+  down while its tab list (urls, titles, favicons, pins) survives untouched;
+  the first switch back re-attaches exactly like an app-restart restore
+  (pages reload; per-tab zoom is preserved). The resident cost is now
+  bounded by what you are actually looking at.
+
+Verified end-to-end by the new 22-check wssync suite: a chatty background
+page never repaints the visible strip across switch cycles, background tab
+creation leaves the strip alone, idle sweeps tear hidden webviews down and
+never touch the active workspace, suspend/resume re-attaches with reload
+and zoom survival, plus source tripwires. Gate: FIFTEEN suites, 352 checks
+green.
+
+## 1.3.0-beta.7 - 2026-12-04 (beta channel)
+
+**The owner-reported-bug release: error dialogs, the reload system, the
+exit-status notifier, and Russian exits are gone.** Four fixes, each
+verified end-to-end against a live fake proxy pool:
+
+- **The boot-time / random "A JavaScript error occurred in the main
+  process" dialogs are dead.** The trigger was `net::ERR_TUNNEL_CONNECTION
+  _FAILED` (and friends) from `net.request` response streams that carried
+  no `error` listener - Node re-throws unlistened stream errors into the
+  main process, and Electron answered with a modal complaint. The updater's
+  GitHub checks, the pool's proxy probes and the exit-IP test now settle
+  their promises cleanly, and a last-resort `uncaughtException` /
+  `unhandledRejection` net logs to a bounded `pigeonhole-main-errors.log`
+  beside your data instead of interrupting you. A dead tunnel is a failed
+  probe, not a dialog.
+- **The reload system finally feels (and is) complete.** The button always
+  worked - but a fast or cached reload changed nothing on screen, so it
+  read as dead, and a lazily-suspended tab silently no-opped, and there was
+  no cache-bypassing reload at all. Now the click feeds back (the icon
+  spins, the tab shows its loading state from the very click), suspended
+  tabs are attached before reloading, and **hard reload** arrives:
+  `Ctrl+Shift+R` / `Shift+F5` / the menu's "Reload (ignore cache)" /
+  shift-clicking the button all bypass the cache.
+- **The exit-status notifier reports every swap.** Background workspace
+  rotations were silent before - only the active workspace's swaps spoke.
+  Every automatic replacement, upgrade or retirement now reports, naming
+  the workspace when it is not the one on screen.
+- **Russian exits are banned from the free pool** (owner policy: blocked
+  by most sites, useless in practice). Blacklisted candidates are never
+  probed, never verified, never restored from the pool cache, and an exit
+  already assigned from an earlier build is retired by the supervisor's
+  first sweep and swapped for a clean one - without reloading your pages.
+
+Fourteen E2E suites green - 330 checks (two new suites: the uifix suite
+23 checks - reload button/feedback/hard-reload/trail ladder - and the
+rupool suite 15 checks, driving a live fake pool through the RU ban, the
+tunnel-killer survival and the rotation toasts end-to-end).
+
+## 1.3.0-beta.6 - 2026-12-04 (beta channel)
+
+**A mouse-input parity pass, and it found a dead gesture: ctrl+wheel
+zoom.** The keyboard path (`Ctrl+=` / `Ctrl+-` / `Ctrl+0`) worked, but
+rolling the wheel with ctrl held inside a web page did nothing at all -
+Electron ships Chromium's browser-level wheel-zoom gesture disabled, and
+the wheel event just scrolled the page. The gesture is now captured where
+it can be cancelled: a tiny injected script stops the scroll and skips
+events a page widget already handles (a map keeps its own zoom instead of
+double-zooming), then the zoom routes through the same per-tab pipeline
+as the keyboard path, so the factor, its persistence and the UI stay in
+sync. Wheel-up zooms in, wheel-down out (Chrome parity), and a smooth
+wheel burst counts as one step, not thirty. Wheel and click activity also
+feed the idle lock the same way guest key presses do, so in environments
+without an OS idle clock, scrolling a long article no longer counts as
+being away. Twelve E2E suites green - 292 checks (quick-switcher suite
+23 -> 30, driving real wheel input through the guest contents).
+
+## 1.3.0-beta.5 - 2026-12-04 (beta channel)
+
+**A light-theme completeness sweep.** Beta.3's var-ification was audited
+surface by surface and a handful of dark-palette literals survived: the
+drag-to-reorder ghost tile carried a duplicate box-shadow that overrode
+the themed shadow, and the danger button border plus the health/status
+dot glows were hardcoded to the dark-theme hues, so light mode rendered
+slightly off colors. New `--danger-line` / `--success-line` custom
+properties in both theme blocks; every chrome surface now follows the
+theme in both directions (verified by computed-style probes in the
+suite). Deliberately kept as designed: the dark modal scrims, the
+near-black lock screen and the webview's white loading background.
+Twelve E2E suites green - 285 checks (theme suite 20 -> 24).
+
+
+## 1.3.0-beta.4 - 2026-12-03 (beta channel)
+
+**A stabilization pass over the 1.3.0 line, and it found one real gap:
+the keyboard.** The shortcuts table promised `Ctrl+H`, `Ctrl+Shift+T`,
+`Ctrl+Shift+N`, `Ctrl+Shift+L` and `Ctrl+PageUp`/`Ctrl+PageDown`, but
+inside a web page those keys fell through to the guest - only `Ctrl+K`
+and `Ctrl+P` were mapped on the guest side, so the history manager's own
+shortcut was dead exactly where you spend your time. Guest pages now
+honor the full advertised keyboard surface, matching the keys Chrome
+itself reserves at the browser level; shifted combos are matched before
+their plain counterparts, so `Ctrl+Shift+T` reopens a closed tab instead
+of opening a new one. `Ctrl+B` stays chrome-only on purpose - pages keep
+it for editor bold. The README shortcuts table gains the missing
+`Ctrl+H` row and an honest note about that one shell-only key. Twelve
+E2E suites green - 281 checks (keyboard tripwires added to the history
+and quick-switcher suites).
+
+## 1.3.0-beta.3 - 2026-12-03 (beta channel)
+
+**The fourth and last planned 1.3.0 item: a light theme.** Settings →
+Appearance → Color scheme picks System, Dark or Light. System follows
+your OS and flips live, mid-session. Dark stays the default, so nothing
+changes for existing users until they opt in. The light mode re-tunes
+the whole design system - warm paper surfaces, a darkened amber accent
+for contrast, lighter shadows, and per-workspace tiles that keep their
+hue on light backgrounds. Every previously hardcoded color moved into
+custom properties, so modals, dock panels, the sidebar, scrollbars, the
+new tab page and even the offline error page all follow the setting (the
+chrome appends the theme to error-page URLs and the new tab page gets it
+injected at serve time). Pages on the web are never recolored. Twelve
+E2E suites green - 277 checks (the new 20-check theme suite included).
+
+## 1.3.0-beta.2 - 2026-12-03 (beta channel)
+
+**The third 1.3.0 item: per-workspace history management.** The clock
+button in the top bar (or `Ctrl+H`, or the workspace context menu) opens
+a history manager for the active workspace: every page it visited,
+newest first, with a live search over titles and addresses, a per-entry
+remove on hover, and one-click range clears - Last hour, Last 24 hours,
+Last 7 days, Everything - each behind a confirmation. Clicking an entry
+reopens that page in its workspace. Search-filtered lists can be deleted
+as a set ("Delete shown"), which makes "remove everything from this
+site" a two-click operation. The address-bar suggestions stay in sync
+with every change. Eleven E2E suites green - 257 checks (the new
+25-check history suite included).
+
+## 1.3.0-beta.1 - 2026-12-03 (beta channel)
+
+**The second 1.3.0 item: per-workspace user-agent override.** Workspace
+settings gains a User agent section - paste a different browser identity
+string and every page in that workspace sends it instead of Pigeonhole's
+Chromium signature (handy when a provider distrusts unusual browsers);
+clear it, or hit Reset to default, to return to the stock identity. The
+override applies live: the open tab reloads and the new identity is sent
+from the very next navigation, while cookies, storage and every other
+isolation layer stay untouched. Values are capped at 500 characters,
+control characters stripped, and non-strings are rejected loudly. Ten E2E
+suites green - 232 checks (the new 21-check user-agent suite included).
+
+## 1.2.0-beta.10 - 2026-12-02 (beta channel)
+
+**The "past 9, from the keyboard" release - the 1.3.0 line opens.** First
+item of the 1.3.0 roadmap: a workspace quick switcher. `Ctrl+P` opens a
+type-to-filter palette of every workspace - numbered hue chips like the
+sidebar tiles, the active tab as context, honest keyboard hints (Ctrl+1..9
+for the first nine, Ctrl+P beyond) - Enter switches, Esc closes, and a
+quiet sidebar paging hint appears only when there are more than nine
+workspaces (it disappears again when the count fits the keys). Guest pages
+can now open both palettes: `Ctrl+K` never fired inside pages before this.
+Also on this build: the stable line's docs and hygiene fixes (README
+verification pass, .gitignore) synced back into the beta branch. Nine E2E
+suites green - 211 checks (the new 20-check quick-switcher suite included).
+
 ## 1.2.0 - 2026-12-02 (stable channel)
 
 **The 1.2 line promoted to stable.** Everything that shipped across

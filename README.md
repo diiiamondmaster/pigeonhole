@@ -22,13 +22,16 @@ adds on top:
 
 - **Isolated workspaces.** Each workspace has its own cookies, cache,
   localStorage, IndexedDB and service workers. Nothing crosses over - you can
-  be signed in to the same site in five workspaces at the same time.
+  be signed in to the same site in five workspaces at the same time. Tabs of
+  workspaces you have not looked at for a few minutes are put to sleep (they
+  reload when you come back), so a long day of open workspaces stays fast.
 - **Per-workspace proxy routing, automatic.** Workspaces can exit
   through the built-in **free proxy pool**: Pigeonhole fetches public
   community proxy lists, verifies each candidate with a real content fetch
   (not just a ping - "answers a ping but can't carry a page" proxies are
   filtered out), and hands every workspace its own best exit - ranked by
-  measured latency, reliability, throughput and distance from you.
+  measured latency, reliability, throughput and distance from you. Russian
+  exits are banned outright (blocked by most sites, useless in practice).
   Auto-assigned on workspace creation, watched continuously by a supervisor
   that swaps dead or degraded exits **in the background, without reloading
   your pages**. Prefer your own SOCKS5/HTTP proxy instead? The same Network
@@ -69,9 +72,12 @@ adds on top:
   when one changes (VPN up/down, laptop wake), re-applies every workspace
   proxy and holds proxy rotation while the network settles.
 - **Keyboard-first switching.** `Ctrl+K` searches open tabs across every
-  workspace and jumps straight there; `Ctrl+Tab` cycles workspaces in
-  most-recently-used order (the same order the tile trails encode), and
-  `Ctrl+1..9` jumps to a tile. `Ctrl+Shift+T` reopens a closed tab.
+  workspace and jumps straight there; `Ctrl+P` opens the same style of
+  palette for the workspaces themselves (type a name or number, Enter
+  switches - the only way to reach tiles past 9 from the keyboard);
+  `Ctrl+Tab` cycles workspaces in most-recently-used order (the same
+  order the tile trails encode), and `Ctrl+1..9` jumps to a tile.
+  `Ctrl+Shift+T` reopens a closed tab.
 - **Pinned tabs and undo-close.** Pin a tab (right-click → Pin) for a
   compact, close-others-proof staple - your mailbox page, for instance.
   Closed tabs are remembered per workspace (last 10) for instant reopen.
@@ -187,21 +193,28 @@ re-downloads.
 | `Ctrl+T` / `Ctrl+W` | New tab / close tab |
 | `Ctrl+L` | Focus the address bar |
 | `Ctrl+R` / `F5` | Reload |
+| `Ctrl+Shift+R` / `Shift+F5` | Hard reload (bypass the cache) |
 | `Alt+Left` / `Alt+Right` | Back / forward |
 | `Alt+Home` | New tab page |
 | `Ctrl+F` | Find in page |
 | `Alt+1` ... `Alt+9` | Switch to workspace 1-9 |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous workspace (MRU order) |
 | `Ctrl+1`..`Ctrl+9` (or `Alt+1`..`9`) | Jump to that workspace tile |
+| `Ctrl+P` | Workspace quick switcher - filter + switch, covers tiles past 9 |
 | `Ctrl+K` | Search open tabs across all workspaces |
+| `Ctrl+H` | Browsing history for this workspace (search, per-entry delete, clear ranges) |
 | `Ctrl+Shift+T` | Reopen closed tab |
 | `Ctrl+PageUp` / `Ctrl+PageDown` | Next / previous tab (in this workspace) |
 | `Ctrl+Alt+R` / `Ctrl+Alt+P` | Reader view / pop video out |
 | `Ctrl+Shift+L` | Lock the app (once a PIN is set) |
 | `Ctrl+B` | Show or hide the workspace sidebar |
 | `Ctrl+Shift+N` | New workspace |
-| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` (or `Ctrl+wheel`) | Zoom in / out / reset |
 | `Ctrl+Shift+I` | Developer tools |
+
+Every shortcut above also works while focus is inside a web page - the
+one exception is `Ctrl+B`, which pages keep for text-editor bold (it
+hides or shows the sidebar while the shell around the page has focus).
 
 ## Roadmap
 
@@ -212,8 +225,12 @@ re-downloads.
   page automatically, the sidebar shows per-workspace route status dots,
   the vault can export and import, and workspaces sharing one exit are
   flagged. See [CHANGELOG.md](CHANGELOG.md).
-- Next (1.3.0, on the beta channel): workspace-level history management,
-  light theme, quick switcher for many workspaces - see
+- **1.3.0 feature-complete on the beta channel:** the quick switcher
+  shipped first (`Ctrl+P` for more than nine workspaces), then
+  per-workspace user-agent override (Workspace settings -> User agent),
+  per-workspace history management (`Ctrl+H`: search, per-entry delete,
+  confirmed range clears) and a light theme (Settings -> Appearance ->
+  Color scheme: System / Dark / Light, live OS following). See
   [docs/roadmap.md](docs/roadmap.md).
 
 ## For developers

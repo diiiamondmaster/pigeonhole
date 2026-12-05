@@ -2,7 +2,7 @@
 // One window. Every workspace is an isolated Chromium session (its own partition:
 // cookies, cache, storage). This process owns the store, IPC, menus, downloads,
 // the internal pigeonhole:// protocol and the screenshot harness used in dev.
-const { app, BrowserWindow, protocol, session, shell } = require('electron');
+const { app, BrowserWindow, protocol, session, shell, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -42,6 +42,29 @@ if (process.env.PH_NO_GPU) {
 }
 let mainWindow = null;
 
+// ---- main-process exception safety net (the "A JavaScript error occurred in
+// the main process" dialogs) ----
+// Background network work (proxy-pool probes through hundreds of community
+// exits, the updater's GitHub checks) fails routinely - dead tunnels, resets,
+// TLS aborts. Any of those surfacing as an uncaught error made Electron pop
+// a JS-error dialog at boot or at random, which is noise, not information.
+// The net: log every uncaught exception / rejection to a bounded file next
+// to the user data and keep running. Real startup failures still crash the
+// usual way inside the synchronous boot path - this only intercepts what
+// would otherwise have been a modal complaint about a background task.
+const ERR_LOG_MAX = 64 * 1024;
+function logMainError(kind, e) {
+  try {
+    const file = path.join(app.getPath('userData'), 'pigeonhole-main-errors.log');
+    let prior = '';
+    try { prior = fs.readFileSync(file, 'utf8'); } catch { }
+    const line = `[${new Date().toISOString()}] ${kind}: ${String((e && e.stack) || e).slice(0, 1200)}\n`;
+    fs.writeFileSync(file, (prior.length + line.length > ERR_LOG_MAX ? '' : prior) + line);
+  } catch { /* logging must never itself throw */ }
+}
+process.on('uncaughtException', (e) => { logMainError('uncaughtException', e); });
+process.on('unhandledRejection', (e) => { logMainError('unhandledRejection', e); });
+
 // self-updater: talks to GitHub Releases in the background, reports to the
 // renderer as ph-events (update-available / progress / ready / error).
 // getChannel: the renderer owns the "beta updates" toggle; the store owns
@@ -77,6 +100,41 @@ function isGuestOf(wc) {
   try { return wc.getType() === 'webview'; } catch { return false; }
 }
 
+// Ctrl+wheel zoom capture, injected into every guest page at dom-ready
+// (see the mouse-input parity comment in the guest wiring below). Inert
+// unless the wheel event carries ctrlKey; lets page widgets that handle
+// ctrl+wheel themselves (maps, canvases) keep their own zoom by checking
+// defaultPrevented; the "[ph-zoom]" console line is the renderer -> main
+// signal (guests have no preload/IPC by design).
+const GUEST_WHEEL_ZOOM_SCRIPT = `
+(() => {
+  if (window.__phWheelZoom) return;
+  window.__phWheelZoom = 1;
+  addEventListener('wheel', (ev) => {
+    if (!ev.ctrlKey || ev.defaultPrevented) return;
+    ev.preventDefault();
+    try { console.log('[ph-zoom] ' + (ev.deltaY < 0 ? 'in' : 'out')); } catch { }
+  }, { passive: false });
+})();`;
+
+// one physical wheel notch emits a burst of wheel events (~3-5); merge them
+// into a single zoom step like Chrome does
+const WHEEL_ZOOM_MERGE_MS = 160;
+
+// per-workspace user-agent override (1.3.0): an empty/missing field keeps the
+// default Chromium identity, a saved string is stamped onto the session so
+// every request in this workspace sends it.
+function applyWorkspaceUserAgent(ses, wsId, wc) {
+  if (!wsId || !ses) return;
+  const ua = (store.getWorkspace(wsId) || {}).userAgent;
+  if (typeof ua === 'string' && ua) {
+    ses.setUserAgent(ua);
+    if (wc) wc.setUserAgent(ua);   // session.setUserAgent skips existing contents
+  } else if (wc) {
+    wc.setUserAgent(app.userAgentFallback);   // clean slate: an override may have been cleared live
+  }
+}
+
 function sessionForPartition(partition) {
   const ses = session.fromPartition(partition);
   attachProtocolToSession(ses);
@@ -84,6 +142,7 @@ function sessionForPartition(partition) {
   const wsId = partition.startsWith('persist:ws-') ? partition.slice('persist:'.length) : null;
   extensions.applyToSession(ses, wsId);   // built-in extension wiring (spell check, tracker shield)
   try { permissions.attach(ses); } catch { }
+  try { applyWorkspaceUserAgent(ses, wsId); } catch { }   // per-workspace UA override
   return ses;
 }
 
@@ -104,6 +163,7 @@ app.on('web-contents-created', (_ev, wc) => {
       extensions.applyToSession(ses, wsId);
       try { permissions.attach(ses); } catch { }
       try { traffic.hook(wsId); } catch { }
+      try { applyWorkspaceUserAgent(ses, wsId, wc); } catch { }   // per-workspace UA override (guest contents already exist)
     }
   } catch { }
 
@@ -133,6 +193,58 @@ app.on('web-contents-created', (_ev, wc) => {
     }
   });
 
+  // mouse-input parity (1.3.0 stabilization):
+  // - Ctrl+wheel zooms the guest page like every real browser. Electron ships
+  //   Chromium's browser-level wheel-zoom gesture disabled, so before this the
+  //   gesture did nothing at all (the keyboard path Ctrl+0 / Ctrl+= / Ctrl+-
+  //   worked, the mouse path was dead - the wheel event just scrolled the
+  //   page). Verified in this codebase (run 11 probe): the gesture arrives as
+  //   a plain wheel event with ctrlKey set AND scrolls the page, webContents
+  //   'zoom-changed' never fires, main-side 'input-event' carries no wheel
+  //   deltas and its preventDefault() is a no-op. So the gesture must be
+  //   captured where it can be cancelled - the page itself:
+  //     * a tiny injected script (dom-ready below) preventDefaults ctrl+wheel
+  //       (stops the scroll; skips events a page widget already handled, so
+  //       e.g. a leaflet map zooms itself instead of double-zooming) and logs
+  //       a "[ph-zoom] in|out" line as the signal channel;
+  //     * the console-message handler here parses the signal and routes the
+  //       zoom through the SAME shortcut pipeline as the keyboard path, so
+  //       the per-tab factor, the persisted value and the UI stay in sync.
+  //       Smooth-wheel bursts are merged by a small rate window (one mouse
+  //       notch emits several wheel events) - wheel-up zooms in, wheel-down
+  //       out (Chrome parity).
+  //   Limitations (documented, Chrome-like enough): top frame only (a
+  //   cross-origin iframe sees its own wheel and the page doesn't zoom), and
+  //   the signal rides the page console (invisible unless devtools is open).
+  // - wheel / click activity feeds the idle lock the same way guest key
+  //   presses do (input-event verified to fire; no deltas needed for this).
+  //   On real desktops the OS idle clock covers every input (the load-bearing
+  //   signal, see applock.js); this matters headless, where the fallback only
+  //   saw keys and scrolling a long article counted as idle. mouseMove is
+  //   deliberately not fed - it fires for every pixel of cursor travel and
+  //   adds nothing the OS clock doesn't already know.
+  wc.on('input-event', (_ev, input) => {
+    if (input.type === 'mouseWheel' || input.type === 'mouseDown') {
+      try { applock.noteActivity(); } catch { }
+    }
+  });
+  wc.on('dom-ready', () => {
+    try { wc.executeJavaScript(GUEST_WHEEL_ZOOM_SCRIPT, false); } catch { }
+  });
+  let lastWheelZoomAt = 0;
+  wc.on('console-message', (...args) => {
+    const text = (args[0] && typeof args[0].message === 'string') ? args[0].message : args[2];
+    if (typeof text !== 'string' || !text.startsWith('[ph-zoom]')) return;
+    const now = Date.now();
+    if (now - lastWheelZoomAt < WHEEL_ZOOM_MERGE_MS) return;   // merge one notch's burst
+    lastWheelZoomAt = now;
+    const dir = text.slice('[ph-zoom]'.length).trim();
+    const action = dir === 'in' ? 'zoom-in' : dir === 'out' ? 'zoom-out' : null;
+    if (action && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('ph-event', { type: 'shortcut', payload: { action } });
+    }
+  });
+
   // right-click menu
   wc.on('context-menu', (e, params) => {
     if (mainWindow && !mainWindow.isDestroyed()) buildGuestMenu(mainWindow, wc, params);
@@ -142,16 +254,32 @@ app.on('web-contents-created', (_ev, wc) => {
 function mapShortcut(input) {
   const c = input.control || input.meta, a = input.alt, s = input.shift;
   const k = (input.key || '').toLowerCase();
+  // shifted combos first: plain rules below do not exclude shift, so a
+  // Ctrl+Shift+X would otherwise fall into the unshifted branch
+  if (c && s && !a && k === 't') return { action: 'undo-close' };
+  if (c && s && !a && k === 'n') return { action: 'new-workspace' };
+  if (c && s && !a && k === 'l') return { action: 'lock' };
+  // hard reload (bypass cache) - Chrome parity for the reload system
+  if (c && s && !a && k === 'r') return { action: 'hard-reload' };
   if (c && !a && k === 't') return { action: 'new-tab' };
   if (c && !a && k === 'w') return { action: 'close-tab' };
   if (c && !a && k === 'l') return { action: 'focus-address' };
   if (c && !a && k === 'r') return { action: 'reload' };
   if (!c && !a && k === 'f11') return { action: 'fullscreen' };
-  if (!c && !a && k === 'f5') return { action: 'reload' };
+  if (!c && !a && k === 'f5') return { action: s ? 'hard-reload' : 'reload' };
   if (c && !a && k === 'f') return { action: 'find' };
+  if (c && !a && k === 'k') return { action: 'tab-switcher' };
+  if (c && !a && k === 'p') return { action: 'ws-switcher' };
+  // 1.3.0: the history manager's own shortcut must work inside pages too
+  // (before this, Ctrl+H only worked while the chrome had focus - every
+  // other advertised key was already mapped here)
+  if (c && !a && k === 'h') return { action: 'history' };
   if (c && a && k === 'i') return { action: 'devtools-guest' };
   if (c && s && k === 'i') return { action: 'devtools' };
   if (c && !a && k === 'tab') return { action: s ? 'prev-tab' : 'next-tab' };
+  // README-shortcuts parity: in-workspace tab cycling is Ctrl+PageUp/PageDown
+  if (c && !a && k === 'pageup') return { action: 'prev-tab' };
+  if (c && !a && k === 'pagedown') return { action: 'next-tab' };
   if (c && !a && k === '0') return { action: 'zoom-reset' };
   if (c && !a && (k === '+' || k === '=')) return { action: 'zoom-in' };
   if (c && !a && k === '-') return { action: 'zoom-out' };
@@ -163,12 +291,16 @@ function mapShortcut(input) {
 }
 
 function createWindow() {
+  // boot background follows the theme setting (default 'dark' keeps today's look);
+  // a light-themed boot must not flash dark first
+  const themePref = store.getSettings().theme;
+  const bootDark = themePref === 'system' ? nativeTheme.shouldUseDarkColors : themePref !== 'light';
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 840,
     minWidth: 980,
     minHeight: 620,
-    backgroundColor: '#14171c',
+    backgroundColor: bootDark ? '#14171c' : '#f4f3f0',
     title: 'Pigeonhole',
     show: false,
     webPreferences: {

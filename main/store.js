@@ -39,6 +39,7 @@ const DEFAULT_SETTINGS = {
   },
   uiScale: 'normal',             // compact | normal | large  (whole chrome zoom)
   tileSize: 'normal',            // small | normal | large     (sidebar workspace tiles)
+  theme: 'dark',                 // system | dark | light      (chrome + internal pages; 1.3.0)
   wsAnim: true,                  // fading switch trail on workspace tiles
   poolAutoNewWorkspaces: true,  // free pool: route new workspaces automatically
   vaultEncrypted: false,
@@ -51,7 +52,7 @@ function defaultState() {
     settings: { ...DEFAULT_SETTINGS },
     ui: { sidebarCollapsed: false, activeWsId: null },
     nextWsNum: 1,
-    workspaces: [],             // {id,num,name,hue,identity,accounts,quickLinks,proxy,backups,createdAt,updatedAt,group}
+    workspaces: [],             // {id,num,name,hue,identity,accounts,quickLinks,proxy,backups,createdAt,updatedAt,group,userAgent}
     tabs: {},                   // wsId -> [{id,url,title,active,favicon,pinned}]
     history: {},                // wsId -> [{url,title,at}]
     // cross-device sync metadata (beta.7): every mutation stamps updatedAt,
@@ -86,13 +87,14 @@ class Store {
           };
           this.state.settings.uiScale = ['compact', 'normal', 'large'].includes(raw.settings?.uiScale) ? raw.settings.uiScale : 'normal';
           this.state.settings.tileSize = ['small', 'normal', 'large'].includes(raw.settings?.tileSize) ? raw.settings.tileSize : 'normal';
+          this.state.settings.theme = ['system', 'dark', 'light'].includes(raw.settings?.theme) ? raw.settings.theme : 'dark';
           this.state.settings.wsAnim = raw.settings?.wsAnim === undefined ? true : !!raw.settings.wsAnim;
           if (!this.state.ui) this.state.ui = defaultState().ui;
           if (!this.state.tabs) this.state.tabs = {};
           if (!this.state.history) this.state.history = {};
           // normalize entries so one malformed record cannot brick boot
           this.state.workspaces = this.state.workspaces.filter(w => w && typeof w === 'object' && typeof w.id === 'string')
-            .map(w => ({ ...w, accounts: Array.isArray(w.accounts) ? w.accounts : [], quickLinks: Array.isArray(w.quickLinks) ? w.quickLinks : [], proxy: w.proxy && typeof w.proxy === 'object' ? w.proxy : null, backups: Array.isArray(w.backups) ? w.backups : [], disposable: undefined }));
+            .map(w => ({ ...w, accounts: Array.isArray(w.accounts) ? w.accounts : [], quickLinks: Array.isArray(w.quickLinks) ? w.quickLinks : [], proxy: w.proxy && typeof w.proxy === 'object' ? w.proxy : null, backups: Array.isArray(w.backups) ? w.backups : [], userAgent: typeof w.userAgent === 'string' ? w.userAgent.slice(0, 500) : '', disposable: undefined }));
           for (const w of this.state.workspaces) {
             if (!Array.isArray(this.state.tabs[w.id])) this.state.tabs[w.id] = [];
             if (!Array.isArray(this.state.history[w.id])) this.state.history[w.id] = [];
@@ -189,6 +191,7 @@ class Store {
       accounts: [],      // [{origin,email,password(secret),title,createdAt,updatedAt}]
       quickLinks: [],
       proxy: null,       // {enabled,scheme,host,port,username,password(secret),bypass}
+      userAgent: '',     // optional per-workspace User-Agent override ('' = default identity)
       group: null,       // sidebar group label (beta.7)
       createdAt: Date.now(),
       updatedAt: Date.now()   // sync clock: mutations bump this (LWW per workspace)
@@ -249,6 +252,21 @@ class Store {
       country: p.country || '', latencyMs: p.latencyMs || 0,
       prefRegion: p.prefRegion || 'any'
     };
+  }
+
+  // ---------- per-workspace user agent ----------
+  // ua: the raw string to send as this workspace's browser identity. '' (or
+  // null) clears the override - the workspace falls back to Pigeonhole's
+  // default Chromium signature. Control characters never survive: a User-
+  // Agent header cannot contain them anyway.
+  setUserAgent(wsId, ua) {
+    const ws = this.getWorkspace(wsId);
+    if (!ws) return null;
+    const clean = String(ua ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 500);
+    ws.userAgent = clean;
+    this.touchWs(wsId);
+    this.save();
+    return clean;
   }
 
   deleteWorkspace(id) {
@@ -390,24 +408,62 @@ class Store {
     this.save();
   }
   getTabs(wsId) { return this.state.tabs[wsId] || []; }
-  addHistory(wsId, { url, title }) {
+  addHistory(wsId, { url, title, at }) {
     if (!this.getWorkspace(wsId)) return;
     if (!/^https?:/i.test(url || '')) return;
     const h = this.state.history[wsId] = this.state.history[wsId] || [];
     const last = h[h.length - 1];
     if (last && last.url === url) { last.title = title || last.title; return; }
-    h.push({ url, title: String(title || ''), at: Date.now() });
+    // an explicit timestamp is allowed (LAN sync replays, tests) but it is
+    // sanitized: nothing before the epoch, nothing more than a minute ahead
+    const stamp = Number.isFinite(Number(at))
+      ? Math.min(Math.max(0, Number(at)), Date.now() + 60000)
+      : Date.now();
+    h.push({ url, title: String(title || ''), at: stamp });
     if (h.length > 400) h.splice(0, h.length - 400);
     this.touchWs(wsId);
     this.save();
   }
   getHistory(wsId) { return (this.state.history[wsId] || []).slice(-40).reverse(); }
+  // the full per-workspace list (up to the 400-entry cap), newest first -
+  // the history manager renders and filters this client-side
+  getFullHistory(wsId) { return (this.state.history[wsId] || []).slice().reverse(); }
+  deleteHistoryEntry(wsId, { url, at } = {}) {
+    if (!this.getWorkspace(wsId)) return 0;
+    const h = this.state.history[wsId] || [];
+    const i = h.findIndex(e => e.url === url && e.at === at);
+    if (i < 0) return 0;
+    h.splice(i, 1);
+    this.touchWs(wsId);
+    this.save();
+    return 1;
+  }
+  // clearHistoryRange removes everything newer than the range cutoff;
+  // 'hour' | 'day' | 'week' | 'all' - returns how many entries went away
+  clearHistoryRange(wsId, range) {
+    if (!this.getWorkspace(wsId)) return 0;
+    const h = this.state.history[wsId] || [];
+    if (!h.length) return 0;
+    let removed = 0;
+    if (range === 'all') { removed = h.length; this.state.history[wsId] = []; }
+    else {
+      const ms = { hour: 3600e3, day: 86400e3, week: 7 * 86400e3 }[range];
+      if (!ms) throw new Error('bad range');
+      const cutoff = Date.now() - ms;
+      const keep = h.filter(e => e.at < cutoff);
+      removed = h.length - keep.length;
+      this.state.history[wsId] = keep;
+    }
+    this.touchWs(wsId);
+    this.save();
+    return removed;
+  }
 
   // ---------- settings ----------
   setSettings(patch) {
     const allowed = ['searchEngine', 'identityMode', 'identityBase', 'identityPadding', 'identityStart',
       'pwLength', 'pwSymbols', 'autoFillOnLoad', 'autoDetectSuccess', 'betaUpdates', 'downloadsDir',
-      'uiScale', 'tileSize', 'wsAnim'];
+      'uiScale', 'tileSize', 'theme', 'wsAnim'];
     for (const k of allowed) {
       if (k in patch) this.state.settings[k] = patch[k];
     }
@@ -425,7 +481,7 @@ class Store {
       identityPadding: s.identityPadding, identityStart: s.identityStart, pwLength: s.pwLength,
       pwSymbols: s.pwSymbols, autoFillOnLoad: s.autoFillOnLoad, autoDetectSuccess: s.autoDetectSuccess,
       betaUpdates: !!s.betaUpdates, vaultEncrypted: s.vaultEncrypted, downloadsDir: s.downloadsDir, hasSharedPassword: !!s.sharedPassword,
-      uiScale: s.uiScale, tileSize: s.tileSize, wsAnim: !!s.wsAnim,
+      uiScale: s.uiScale, tileSize: s.tileSize, wsAnim: !!s.wsAnim, theme: s.theme || 'dark',
       adshield: { level: s.adshield.level, sites: { ...s.adshield.sites } }
     };
   }
@@ -469,6 +525,7 @@ class Store {
         accountCount: w.accounts.length,
         quickLinks: w.quickLinks || [],
         proxy: this.sanitizeProxy(w.proxy),
+        userAgent: typeof w.userAgent === 'string' ? w.userAgent : '',
         group: w.group || null,
         updatedAt: w.updatedAt || w.createdAt || 0,
         createdAt: w.createdAt

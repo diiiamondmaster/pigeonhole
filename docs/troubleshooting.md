@@ -18,6 +18,23 @@ The build is unsigned, so Windows shows "Windows protected your PC". Click
 `npm install && npm run dist` on a Windows machine signs nothing either, but
 locally built binaries are not flagged the same way.
 
+## The app misbehaved - where are the error details?
+
+Since 1.3.0-beta.7 the app no longer pops "A JavaScript error occurred in
+the main process" dialogs for background failures (proxy probes, updater
+checks, exit tests) - those are logged and life goes on. The log lives at
+`%APPDATA%\Pigeonhole\pigeonhole-main-errors.log` (Settings -> Data &
+privacy -> *Open data folder* takes you there). It is bounded at 64 KB and
+starts a fresh file when the next entry would not fit, so it can never grow
+on you. Each line is a timestamp, the error kind and a stack trace.
+
+If the app ever does something you cannot explain, open that log and attach
+its tail to the issue - it usually names the exact subsystem. Skim it before
+posting: it is meant for diagnostics, and stack traces can mention file
+paths you may prefer to trim. Real startup failures (the app window never
+appears at all) still crash the ordinary way; that log is for background
+noise, so an entry in it is rarely the reason the app refused to start.
+
 ## A page shows "This page could not be loaded"
 
 The error page names the reason (name not resolved, timed out, certificate
@@ -112,3 +129,27 @@ note the direction you picked: "Sync FROM" replaces THIS device with the
 other one's state, including its logins; anything that only existed here
 is gone after the overwrite confirmation. There is no merge in between -
 a sync is always one device's truth, on purpose.
+
+## Coming back to a workspace, its tabs reload - did I lose anything?
+
+No. Since 1.3.0-beta.8 a workspace you have not looked at for five
+minutes goes to sleep to save memory: its pages are torn down, but the
+tab list (urls, titles, favicons, pins), the cookies and every login are
+kept - sleeping never logs you out. The first switch back re-attaches the
+tabs and loads the pages fresh, like an app-restart restore. If you need
+a page to stay exactly where it was, keep that workspace in the
+foreground (only hidden ones sleep) or reopen it from history.
+
+## Pigeonhole gets slow after hours of use
+
+Before 1.3.0-beta.8 every tab of every workspace you ever opened kept a
+live Chromium renderer process for the whole session - heap, cache and
+timers piled up even for workspaces you left hours ago, so the machine
+slowed down as the day went on. From 1.3.0-beta.8 on, hidden workspaces
+sleep after five idle minutes (see "Workspaces sleep when hidden" in
+docs/how-it-works.md) and resident memory stays bounded by what you are
+actually looking at. If it still grows: check the version you run in
+Settings -> About, grab the latest zip from the Releases page if it is
+older, and if growth continues with a single visible workspace, capture
+the main-process error log (see the error-details section above) and
+open an issue.

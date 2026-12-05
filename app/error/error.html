@@ -12,6 +12,14 @@
     --danger: #e2635b;
     --font: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
   }
+  /* light theme: the chrome appends &theme= when it builds the error URL */
+  :root[data-theme="light"] {
+    --bg: #f4f3f0; --surface: #fbfaf8; --surface-2: #f0eeea;
+    --border: rgba(0,0,0,0.10); --border-strong: rgba(0,0,0,0.20);
+    --text: #26282c; --text-dim: #5d6470; --text-faint: #8b919b;
+    --accent: #b07a1a; --accent-strong: #96620c; --accent-dim: rgba(176,122,26,0.12); --accent-line: rgba(176,122,26,0.45);
+    --danger: #bb3f38;
+  }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font: 13px/1.6 var(--font); color: var(--text); background: var(--bg); min-height: 100vh; display: flex; align-items: center; justify-content: center; }
   .card { max-width: 460px; padding: 32px; text-align: center; }
@@ -26,7 +34,7 @@
   button { height: 34px; padding: 0 18px; border-radius: 8px; font: 600 12.5px var(--font); cursor: pointer;
     border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text); }
   button:hover { background: var(--surface); }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #2a1c06; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink, #2a1c06); }
   button.primary:hover { background: var(--accent-strong); }
   .note { margin-top: 22px; font-size: 11px; color: var(--text-faint); }
 </style>
@@ -51,6 +59,9 @@ const p = new URLSearchParams(location.search);
 const code = p.get('code') || '';
 const desc = p.get('desc') || '';
 const url = p.get('url') || '';
+// follow the chrome theme before anything paints
+const theme = p.get('theme');
+if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
 
 const MAP = {
   '-6': ['File not found', 'The file or address could not be found.'],

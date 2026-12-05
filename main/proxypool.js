@@ -93,6 +93,23 @@ for (const [name, list] of [['EU', CLUSTER_EU], ['NA', CLUSTER_NA], ['LA', CLUST
 }
 const clusterOf = (country) => (country && CLUSTERS.get(String(country).toUpperCase())) || '';
 
+// Country blacklist for pool admission (owner policy 2026-12-04: "remove all
+// Russian proxies from everything - they are useless and get blocked
+// everywhere"). An exit whose geo lands on the blacklist is never verified,
+// never assigned, and never restored from the pool cache; an exit already
+// assigned from earlier builds is retired by the supervisor on the first
+// sweep. Override for testing/extension with PH_POOL_BLOCK_COUNTRIES (comma
+// separated ISO-3166 alpha-2 codes; empty string disables the filter).
+const DEFAULT_BLOCKED = 'RU';
+const BLOCKED_COUNTRIES = new Set(
+  String(process.env.PH_POOL_BLOCK_COUNTRIES != null ? process.env.PH_POOL_BLOCK_COUNTRIES : DEFAULT_BLOCKED)
+    .toUpperCase().split(',').map(s => s.trim()).filter(Boolean)
+);
+const blockedCountry = (country) => {
+  const c = String(country || '').toUpperCase();
+  return !!c && BLOCKED_COUNTRIES.has(c);
+};
+
 const st = {
   phase: 'idle',            // idle | fetching | checking | supervising
   fetchedAt: 0,
@@ -310,6 +327,9 @@ function probe(partName, cand, checkUrl, timeoutMs = CHECK_TIMEOUT_MS) {
       req.on('response', (res) => {
         const code = res.statusCode;
         res.resume();
+        // a response stream that errors without a listener re-throws into the
+        // main process (the boot/random "A JavaScript error occurred" dialogs)
+        res.on('error', () => { clearTimeout(to); finish(null); });
         res.on('end', () => {
           clearTimeout(to);
           finish(code === 204 || code === 200 || code === 407 ? now() - t0 : null);
@@ -354,6 +374,9 @@ function probeContent(partName, cand, url, { timeoutMs = TIER2_TIMEOUT_MS, wantB
       req.setHeader('User-Agent', 'Mozilla/5.0 (compatible; Pigeonhole)');
       req.on('response', (res) => {
         const code = res.statusCode;
+        // same error-stream guarantee as probe(): an unlistened 'error' on a
+        // response stream becomes a main-process dialog
+        res.on('error', () => { clearTimeout(to); finish(null); });
         res.on('data', d => {
           chunks.push(d);
           gotBytes += d.length;
@@ -517,6 +540,9 @@ async function refresh({ force = false } = {}) {
       st.candidates = cands;
       st.fetchedAt = now();
       await enrichCountries(cands).catch(() => { });
+      // owner policy: blacklisted countries (RU by default) never even get
+      // probed - dead weight that every site blocks anyway
+      cands = cands.filter(c => !blockedCountry(c.country));
       if (!cands.length) {
         // all sources failed and nothing new: keep the old verified set if any
         return status();
@@ -526,8 +552,11 @@ async function refresh({ force = false } = {}) {
       st.tier2Known = await controlTarget(getTier2Url()).catch(() => false);
       const prevByKey = new Map(prevVerified.map(v => [keyOf(v), v]));
       const fresh = await checkAll(cands, getCheckUrl(), prevByKey, st.tier2Known);
-      const keep = prevVerified.filter(v => freshOk(v) && now() - (v.verifiedAt || 0) < EXIT_FRESH_MS);
-      st.verified = mergeVerified(keep, fresh);
+      // the tier-2 trace may have just resolved a survivor onto the
+      // blacklist (loc=RU): retire it here, before it can be assigned
+      const clean = fresh.filter(v => !blockedCountry(v.country));
+      const keep = prevVerified.filter(v => freshOk(v) && now() - (v.verifiedAt || 0) < EXIT_FRESH_MS && !blockedCountry(v.country));
+      st.verified = mergeVerified(keep, clean);
       return status();
     } finally {
       // a refresh promise that never settles wedges the pool forever (the
@@ -562,7 +591,9 @@ function saveCache() {
 function loadCache() {
   try {
     const raw = JSON.parse(fs.readFileSync(cacheFile(), 'utf8'));
-    if (Array.isArray(raw.verified)) st.verified = raw.verified;
+    // a cache written by an earlier build may carry blacklisted exits (RU):
+    // they never come back from disk
+    if (Array.isArray(raw.verified)) st.verified = raw.verified.filter(v => !blockedCountry(v.country));
     st.fetchedAt = Number(raw.fetchedAt) || 0;
     if (raw.userCountry && now() - (num(raw.geoAt, 0)) < GEO_TTL_MS) setUserCountry(raw.userCountry);
   } catch { }
@@ -684,8 +715,8 @@ function exitHealth() {
 // Only exits proven alive recently (fresh) are assignable; stale ones are
 // last-resort so a dead pool-cache from yesterday never silently wins.
 function regionPool(region) {
-  const fresh = st.verified.filter(freshOk);
-  const all = fresh.length ? fresh : st.verified;
+  const fresh = st.verified.filter(v => freshOk(v) && !blockedCountry(v.country));
+  const all = fresh.length ? fresh : st.verified.filter(v => !blockedCountry(v.country));
   if (!region || region === 'any') return all;
   if (region === 'near') {
     const near = all.filter(v => clusterOf(v.country) && clusterOf(v.country) === st.userCluster);
@@ -698,7 +729,7 @@ function regionPool(region) {
 function pick(region, { exclude } = {}) {
   const used = usedExits();
   const pool = regionPool(region)
-    .filter(v => !exclude || keyOf(v) !== exclude)
+    .filter(v => !blockedCountry(v.country) && (!exclude || keyOf(v) !== exclude))
     .sort(byScore);
   // free AND real-content-verified: a 204-only exit is a last resort, never
   // a preferred assignment even when it is the only unused one
@@ -751,9 +782,11 @@ async function assign(wsId, { region = 'any', force = false } = {}) {
   const ws = hook.store.getWorkspace(wsId);
   if (!ws) throw new Error('no such workspace');
   await ensurePool();
-  // idempotent: keep a still-fresh exit unless forced or the region changed
+  // idempotent: keep a still-fresh exit unless forced, the region changed,
+  // or the exit's country landed on the blacklist (retire it)
   const cur = ws.proxy;
   if (!force && cur && cur.mode === 'auto' && cur.enabled
+    && !blockedCountry(cur.country)
     && now() - (cur.assignedAt || 0) < EXIT_FRESH_MS
     && (cur.prefRegion || 'any') === (region || 'any')
     && st.verified.some(v => keyOf(v) === `${cur.host}:${cur.port}` && freshOk(v))) {
@@ -841,7 +874,7 @@ async function sweep() {
     // 2. hot standbys: best fresh, unused, real-content-verified exits
     const used = usedExits();
     const standbys = st.verified
-      .filter(v => freshOk(v) && v.tier2 !== false && !used.has(keyOf(v)) && !assigned.some(a => a.v === v))
+      .filter(v => freshOk(v) && !blockedCountry(v.country) && v.tier2 !== false && !used.has(keyOf(v)) && !assigned.some(a => a.v === v))
       .sort(byScore).slice(0, STANDBY_SIZE);
 
     // 1. probe assigned exits + standbys (and read real-page feedback)
@@ -901,7 +934,10 @@ async function sweep() {
       // interface churn (VPN/Tailscale just came up or down): probes in
       // this window say nothing about the exit - forgive and hold
       const inChurn = now() < (st.churnUntil || 0);
-      const dead = !inChurn && (v.failStreak || 0) >= DEAD_AFTER_STREAK;
+      // owner policy: a blacklisted-country exit (RU by default) is retired
+      // even while alive - every site blocks it, so alive is worthless
+      const retired = !inChurn && blockedCountry(v.country || ws.proxy.country);
+      const dead = !inChurn && (retired || (v.failStreak || 0) >= DEAD_AFTER_STREAK);
       const degraded = !inChurn && !!((num(v.ewmaMs, 9999) > DEGRADED_MS) || v.tier2 === false || (v.kbps != null && v.kbps < BULK_MIN_KBPS) || recentFails);
       if (!dead && !degraded) continue;
 
@@ -916,7 +952,7 @@ async function sweep() {
       // dead exits swap immediately (sharing an exit beats no exit at all);
       // degraded exits need a free standby, a clear margin and the cooldown
       if (dead) {
-        await swapExit(wsId, ws, v, best, 'dead');
+        await swapExit(wsId, ws, v, best, retired ? 'blocked' : 'dead');
       } else if (degraded && cooled && !shared && bestScore >= curScore + envNum('PH_POOL_UPGRADE_MARGIN', UPGRADE_MARGIN)) {
         await swapExit(wsId, ws, v, best, 'upgrade');
       }

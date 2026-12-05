@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('pigeonhole', {
     setHue: (wsId, hue) => invoke('ph:ws-set-hue', wsId, hue),
     setProxy: (wsId, cfg) => invoke('ph:ws-set-proxy', wsId, cfg),
     setProxyMode: (wsId, mode, region) => invoke('ph:ws-proxy-mode', wsId, mode, region),
+    setUserAgent: (wsId, ua) => invoke('ph:ws-set-useragent', wsId, ua),
     testProxy: (wsId, url) => invoke('ph:ws-test-proxy', wsId, url),
     clearData: (wsId) => invoke('ph:ws-clear-data', wsId),
     setGroup: (wsId, group) => invoke('ph:ws-set-group', wsId, group)
@@ -58,7 +59,12 @@ contextBridge.exposeInMainWorld('pigeonhole', {
     health: () => invoke('ph:pool-health')
   },
   tabs: { save: (wsId, tabs) => invoke('ph:tabs-save', wsId, tabs) },
-  history: { add: (wsId, entry) => invoke('ph:history-add', wsId, entry) },
+  history: {
+    add: (wsId, entry) => invoke('ph:history-add', wsId, entry),
+    get: (wsId) => invoke('ph:history-get', wsId),
+    remove: (wsId, entry) => invoke('ph:history-delete', wsId, entry),
+    clear: (wsId, range) => invoke('ph:history-clear', wsId, range)
+  },
   backups: {
     open: (wsId, name) => invoke('ph:ws-open-backup', wsId, name),
     rescan: () => invoke('ph:backups-rescan')
