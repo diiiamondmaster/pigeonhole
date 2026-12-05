@@ -28,7 +28,7 @@ The 1.2 line is feature-complete and promoted to stable as v1.2.0 (the
 v1.1.0 release was retired with it); the beta channel moves on to the
 1.3.0 line.
 
-## The 1.3.0 line (feature-complete, on the beta channel)
+## Shipped in the 1.3.0 line (stable since v1.3.0)
 
 - Workspaces > 9 (shipped first, v1.2.0-beta.10): a `Ctrl+P` quick
   switcher - a type-to-filter palette of every workspace with numbered
@@ -55,12 +55,33 @@ v1.1.0 release was retired with it); the beta channel moves on to the
   live; Dark stays the default so existing users see no change until they
   opt in. The whole chrome follows - sidebar, modals, dock panels, the
   new tab page and error pages included - while web pages themselves are
-  never recolored. The 1.3.0 line is feature-complete.
+  never recolored.
+
+- Keyboard parity + input fixes (v1.3.0-beta.4 / beta.6): every
+  README-advertised shortcut reaches the app from inside pages
+  (Ctrl+H, Ctrl+Shift+T/N/L, Ctrl+PageUp/PageDown), and Ctrl+wheel
+  zoom works in guest pages - one notch is one step, routed through
+  the same pipeline as the keyboard zoom.
+
+- Reliability sweep (v1.3.0-beta.7): the random error dialogs are
+  gone (every network stream has an error listener + a bounded
+  main-process error log in the app data folder), blocked-exit
+  blacklisting is enforced at every pool door, reload gives visible
+  feedback with a proper Ctrl+Shift+R hard reload, and pool rotations
+  toast for background workspaces too.
+
+- The beta.8 fixes: the tab strip always shows the workspace you are
+  actually in (background pages can no longer repaint it), and hidden
+  workspaces sleep after five idle minutes - webviews torn down, tab
+  list intact, first switch back restores like an app restart - so
+  long sessions stop slowing the machine down.
+
+The 1.3.0 line is feature-complete and promoted to stable as v1.3.0
+(the v1.2.0 release was retired with it); the beta channel moves on.
 
 ## Later
 
-- Nothing currently queued - the next line opens after the 1.3.0 promotion
-  to stable.
+- Nothing currently queued - the next line opens on the beta channel.
 
 ## Not planned
 

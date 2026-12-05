@@ -1,5 +1,49 @@
 # Changelog
 
+## 1.3.0 - 2026-12-05 (stable channel)
+
+**The 1.3.0 line promoted to stable.** Everything that shipped across
+v1.2.0-beta.10 through v1.3.0-beta.8 is now the stable release (v1.2.0
+retired); the beta channel moves on to the next line. Fifteen E2E suites
+green on this tree (44 + 31 + 22 + 8 + 37 + 14 + 20 + 15 + 30 + 21 + 26
++ 24 + 23 + 15 + 22 = 352 checks).
+
+### Highlights of the 1.3.0 line
+
+- **Workspace quick switcher (v1.2.0-beta.10)**: Ctrl+P type-to-filter
+  palette over every workspace with numbered hue chips and the active
+  tab as context; guest pages can open both palettes (Ctrl+K never
+  fired inside pages before this).
+- **Per-workspace user-agent override (beta.1)**: sites see the
+  identity string you set instead of Pigeonhole's Chromium signature;
+  applies live to already-open tabs, one-click reset to the default.
+- **Per-workspace history manager (beta.2)**: live search over titles
+  and addresses, per-entry delete, "Delete shown" for filtered sets,
+  confirmed range clears (hour / 24h / 7 days / everything); clicking
+  an entry reopens the page in its workspace.
+- **Light theme (beta.3)**: System / Dark / Light color scheme that
+  follows the OS live; the whole chrome follows (sidebar, modals, dock
+  panels, new tab page, error pages) while web pages stay untouched.
+- **Keyboard parity (beta.4)**: every README-advertised shortcut now
+  reaches the app from inside pages (Ctrl+H, Ctrl+Shift+T/N/L,
+  Ctrl+PageUp/PageDown) with Chrome-parity reserved keys.
+- **Ctrl+wheel zoom (beta.6)**: Chromium's disabled wheel-zoom is
+  captured in guest pages and routed through the same pipeline as the
+  keyboard zoom (per-tab factor, persistence, UI in sync).
+- **Reliability sweep (beta.7)**: the random error dialogs are gone
+  (every network stream has an error listener; a bounded
+  main-process error log records what really happened), blocked exits
+  are enforced at every pool door, reload gives real feedback
+  including a proper hard reload, and pool rotations report for
+  background workspaces too.
+- **The tab strip tells the truth (beta.8)**: background workspaces
+  can no longer repaint the visible strip with their tabs; the strip
+  always shows the workspace you are actually in.
+- **Hidden workspaces sleep (beta.8)**: a workspace idle for five
+  minutes has its webviews torn down while its tab list survives
+  untouched - long sessions stop slowing the machine down, and the
+  first switch back re-attaches exactly like an app-restart restore.
+
 ## 1.3.0-beta.8 - 2026-12-04 (beta channel)
 
 **The second owner-reported-bug release: the tab strip lies between
