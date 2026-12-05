@@ -58,6 +58,25 @@ The renderer has **no Node access** (`contextIsolation` on, `nodeIntegration`
 off). Everything it does goes through `preload.js`, which exposes a narrow
 `window.pigeonhole` API over `ipcRenderer.invoke`.
 
+## Workspaces sleep when hidden (v1.3.0-beta.8+)
+
+A workspace nobody looks at still costs real memory: every tab of every
+workspace kept a live Chromium guest renderer - heap, cache, timers - for
+as long as the app ran, which is why long days used to slow the machine
+down. Since 1.3.0-beta.8 a hidden workspace goes to sleep after five idle
+minutes: a sweep runs once a minute and tears its webviews down, leaving
+only the workspace's session (cookies, logins, identity) and its tab list
+(urls, titles, favicons, pins) in memory.
+
+The first switch back to a sleeping workspace re-attaches its tabs the
+same way an app-restart restore does: the tab strip comes back intact,
+pages load fresh, per-tab zoom is preserved. Sessions are never part of
+the teardown - a sleeping workspace does not get logged out, and its
+identity / user-agent / network settings are untouched. If you return to
+a workspace and see its tabs reloading, that is the sleep doing its job,
+not data loss. Memory now tracks what you are actually looking at instead
+of everything you have ever opened.
+
 ## The form engine
 
 `autofill.js` builds two page-world scripts as strings and runs them inside

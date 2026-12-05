@@ -129,3 +129,27 @@ note the direction you picked: "Sync FROM" replaces THIS device with the
 other one's state, including its logins; anything that only existed here
 is gone after the overwrite confirmation. There is no merge in between -
 a sync is always one device's truth, on purpose.
+
+## Coming back to a workspace, its tabs reload - did I lose anything?
+
+No. Since 1.3.0-beta.8 a workspace you have not looked at for five
+minutes goes to sleep to save memory: its pages are torn down, but the
+tab list (urls, titles, favicons, pins), the cookies and every login are
+kept - sleeping never logs you out. The first switch back re-attaches the
+tabs and loads the pages fresh, like an app-restart restore. If you need
+a page to stay exactly where it was, keep that workspace in the
+foreground (only hidden ones sleep) or reopen it from history.
+
+## Pigeonhole gets slow after hours of use
+
+Before 1.3.0-beta.8 every tab of every workspace you ever opened kept a
+live Chromium renderer process for the whole session - heap, cache and
+timers piled up even for workspaces you left hours ago, so the machine
+slowed down as the day went on. From 1.3.0-beta.8 on, hidden workspaces
+sleep after five idle minutes (see "Workspaces sleep when hidden" in
+docs/how-it-works.md) and resident memory stays bounded by what you are
+actually looking at. If it still grows: check the version you run in
+Settings -> About, grab the latest zip from the Releases page if it is
+older, and if growth continues with a single visible workspace, capture
+the main-process error log (see the error-details section above) and
+open an issue.
