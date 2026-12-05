@@ -18,6 +18,23 @@ The build is unsigned, so Windows shows "Windows protected your PC". Click
 `npm install && npm run dist` on a Windows machine signs nothing either, but
 locally built binaries are not flagged the same way.
 
+## The app misbehaved - where are the error details?
+
+Since 1.3.0-beta.7 the app no longer pops "A JavaScript error occurred in
+the main process" dialogs for background failures (proxy probes, updater
+checks, exit tests) - those are logged and life goes on. The log lives at
+`%APPDATA%\Pigeonhole\pigeonhole-main-errors.log` (Settings -> Data &
+privacy -> *Open data folder* takes you there). It is bounded at 64 KB and
+starts a fresh file when the next entry would not fit, so it can never grow
+on you. Each line is a timestamp, the error kind and a stack trace.
+
+If the app ever does something you cannot explain, open that log and attach
+its tail to the issue - it usually names the exact subsystem. Skim it before
+posting: it is meant for diagnostics, and stack traces can mention file
+paths you may prefer to trim. Real startup failures (the app window never
+appears at all) still crash the ordinary way; that log is for background
+noise, so an entry in it is rarely the reason the app refused to start.
+
 ## A page shows "This page could not be loaded"
 
 The error page names the reason (name not resolved, timed out, certificate
