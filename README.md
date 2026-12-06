@@ -88,7 +88,11 @@ adds on top:
   `Ctrl+Shift+T` reopens a closed tab.
 - **Pinned tabs and undo-close.** Pin a tab (right-click → Pin) for a
   compact, close-others-proof staple - your mailbox page, for instance.
-  Closed tabs are remembered per workspace (last 10) for instant reopen.
+  Pins live in their own block at the strip's left and dragging respects
+  it: pins reorder only among themselves, unpinned tabs can't land inside
+  the block, and a stray middle-click never closes a pinned tab. Tabs
+  reorder by drag anywhere else. Closed tabs are remembered per workspace
+  (last 10) for instant reopen.
 - **Workspace groups and duplication.** File tiles into named, collapsible
   sidebar groups by drag or right-click; duplicate a workspace to clone its
   tabs, route and group with a fresh identity pre-armed in the wizard -
