@@ -68,14 +68,18 @@ minutes: a sweep runs once a minute and tears its webviews down, leaving
 only the workspace's session (cookies, logins, identity) and its tab list
 (urls, titles, favicons, pins) in memory.
 
-The first switch back to a sleeping workspace re-attaches its tabs the
-same way an app-restart restore does: the tab strip comes back intact,
-pages load fresh, per-tab zoom is preserved. Sessions are never part of
+The first switch back to a sleeping workspace re-attaches the tab you
+were on right away - one guest renderer, not one per tab - while the
+other tabs keep their strip entries (urls, titles, favicons, pins) and
+attach the moment you open them, exactly like an app-restart restore:
+the tab strip comes back intact, pages load fresh, per-tab zoom is
+preserved. Sessions are never part of
 the teardown - a sleeping workspace does not get logged out, and its
 identity / user-agent / network settings are untouched. If you return to
 a workspace and see its tabs reloading, that is the sleep doing its job,
 not data loss. Memory now tracks what you are actually looking at instead
-of everything you have ever opened.
+of everything you have ever opened - on both sides of the cycle: hidden
+workspaces sleep, and waking one costs only the page you return to.
 
 ## The form engine
 

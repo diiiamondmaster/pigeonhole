@@ -135,8 +135,11 @@ a sync is always one device's truth, on purpose.
 No. Since 1.3.0-beta.8 a workspace you have not looked at for five
 minutes goes to sleep to save memory: its pages are torn down, but the
 tab list (urls, titles, favicons, pins), the cookies and every login are
-kept - sleeping never logs you out. The first switch back re-attaches the
-tabs and loads the pages fresh, like an app-restart restore. If you need
+kept - sleeping never logs you out. The first switch back re-attaches
+the tab you were on right away; the other tabs attach as you open them,
+each loading fresh like an app-restart restore (so coming back to a
+heavy workspace is instant instead of loading every page at once). If
+you need
 a page to stay exactly where it was, keep that workspace in the
 foreground (only hidden ones sleep) or reopen it from history.
 
