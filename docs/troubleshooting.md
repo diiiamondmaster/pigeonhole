@@ -81,6 +81,28 @@ drivers Chromium falls back to software rendering automatically. If pages
 stay blank, start the app once with `Pigeonhole.exe --disable-gpu` to force
 the fallback.
 
+## Chinese, Japanese or Korean text shows as empty boxes (tofu)
+
+That machine's OS has no CJK fonts at all - stripped-down Windows images,
+LTSC and Server SKUs, clean VMs and old English installs without the East
+Asian language pack all ship without them, and on such a system every han
+character, kana and hangul syllable renders as an empty box in *any*
+Chromium-based browser. Since v1.4.0 Pigeonhole carries its own font kit
+(Noto Sans SC plus a hangul-only Noto Sans KR slice, bundled under
+`app/fonts/`) and paints it in as the last resort, so the app UI, the new
+tab page, the error page, reader view and any page whose font stack names
+a CJK font ("Microsoft YaHei", "MS Gothic", "Malgun Gothic", "PingFang SC",
+"Hiragino...", ...) render fine with zero fonts from the OS. Systems that
+already have CJK fonts keep using them - the kit is only reached when
+nothing before it in the stack has the glyph.
+
+If a page still shows boxes: its font stack is generic-only (plain
+`sans-serif`, no CJK family named anywhere). Chromium resolves generic
+families against the OS font set, and a bundled webfont cannot claim
+generic names - that one case is the kit's known limit. Installing the
+missing language pack on the OS (Windows Settings -> Time & language ->
+Add a language) closes it; everything else was already covered.
+
 ## My mail backup file did not land in the Downloads folder
 
 That is the intended behaviour: downloads that look like mail backups

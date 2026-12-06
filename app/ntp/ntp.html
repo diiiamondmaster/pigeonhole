@@ -9,7 +9,16 @@
     --border: rgba(255,255,255,0.075); --border-strong: rgba(255,255,255,0.16);
     --text: #e9e7e2; --text-dim: #a7adb8; --text-faint: #71787f;
     --accent: #f2b155; --accent-strong: #f7c474; --accent-dim: rgba(242,177,85,0.13); --accent-line: rgba(242,177,85,0.45);
-    --font: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
+    /* the bundled CJK kit, served from the app's own phfont:// scheme:
+       reached only when nothing before it has the glyph, so systems that
+       already render CJK never change by a pixel */
+    --font: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif, "Noto Sans SC", "Noto Sans KR";
+    @font-face { font-family: "Noto Sans SC"; src: url("phfont://fonts/NotoSansSC-VF.woff2") format("woff2");
+      font-weight: 100 900; font-style: normal; font-display: swap;
+      unicode-range: U+2E80-2EFF,U+2F00-2FDF,U+3000-303F,U+3041-30FF,U+3105-312F,U+3190-319F,U+31F0-31FF,U+3400-4DBF,U+4E00-9FFF,U+F900-FAFF,U+FE10-FE19,U+FE30-FE4F,U+FF01-FF60,U+FF61-FF9F,U+FFE0-FFE6; }
+    @font-face { font-family: "Noto Sans KR"; src: url("phfont://fonts/NotoSansKR-Hangul.woff2") format("woff2");
+      font-weight: 100 900; font-style: normal; font-display: swap;
+      unicode-range: U+1100-11FF,U+3130-318F,U+A960-A97F,U+AC00-D7AF; }
   }
   /* light theme: injected by the protocol handler via __NTP_DATA__.theme */
   :root[data-theme="light"] {

@@ -20,12 +20,17 @@ import { openSwitcher, openWsSwitcher } from './switcher.js';
 import { cycleWorkspace } from './cycler.js';
 import { readerToggle, pipToggle } from './pagefx.js';
 import { initLock, setLocked } from './lock.js';
+import { initFonts } from './fonts.js';
 
 let APP_INFO = { version: '1.0.0' };
 let ADS_BLOCKED = 0;
 
 async function boot() {
   await S.refresh();
+
+  // the CJK font kit rides along at boot: the tab titles and workspace
+  // names render before it only on systems that already have CJK fonts
+  initFonts();
 
   // first run: create the first workspace and open the wizard for it
   if (!S.workspaces().length) {

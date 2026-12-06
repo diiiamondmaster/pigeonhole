@@ -113,6 +113,21 @@ self-contained HTML file with the workspace's (non-secret) data injected at
 serve time; page actions (navigate, open wizard, ...) travel back through a
 small polled action queue instead of any privileged bridge.
 
+Since v1.4.0 a second internal scheme `phfont://fonts/<file>` serves the
+bundled CJK font kit (`main/cjk.js`): Noto Sans SC plus a hangul-only slice of
+Noto Sans KR, both SIL OFL (`app/fonts/`). The scheme is registered with
+`bypassCSP` so even pages with strict Content-Security-Policies
+(`font-src 'self'`) can load the fonts - and it is deliberately its OWN scheme,
+because adding `bypassCSP` to `pigeonhole://` itself would weaken the internal
+pages' CSP. Every guest webContents gets the kit injected at dom-ready (same
+wiring as the built-in extensions); system-font-name aliases ("Microsoft
+YaHei", "MS Gothic", "Malgun Gothic", ...) are only injected after a canvas
+tofu probe proves the machine cannot render CJK, so healthy systems are never
+shadowed. The chrome window (a `file://` document, which cannot fetch the
+scheme) loads the font bytes as in-memory FontFaces over a one-shot IPC at
+boot. In every stack the kit families sit LAST, so systems that already have
+CJK fonts never change by a pixel.
+
 ## State and secrets
 
 - One JSON document at `%APPDATA%/Pigeonhole/pigeonhole-store.json` holds

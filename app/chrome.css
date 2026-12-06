@@ -31,7 +31,10 @@
   --radius: 8px;
   --radius-lg: 12px;
   --radius-pill: 999px;
-  --font: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* the last two families are the bundled CJK kit (app/js/fonts.js registers
+     the faces at boot): reached only when nothing before them has the
+     glyph, so systems with their own CJK fonts never change by a pixel */
+  --font: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif, "Noto Sans SC", "Noto Sans KR";
   --shadow-pop: 0 10px 34px rgba(0, 0, 0, 0.5);
   --shadow-soft: 0 4px 16px rgba(0, 0, 0, 0.28);
   --dock-w: min(420px, 92vw);      /* dock panel width; the active view pads by the same amount */
@@ -707,7 +710,7 @@ img { -webkit-user-drag: none; }
 textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .input:focus { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-dim); }
 .input::placeholder { color: var(--text-faint); }
-.input.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; }
+.input.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace, "Noto Sans SC", "Noto Sans KR"; font-size: 12px; }
 .field .hint { font-size: 11px; color: var(--text-faint); margin-top: 4px; line-height: 1.4; }
 .field .hint.warn { color: var(--accent); }
 
@@ -964,7 +967,7 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
   margin-bottom: 12px;
 }
 .identity-card .id-email {
-  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace, "Noto Sans SC", "Noto Sans KR";
   font-size: 14.5px; font-weight: 600; color: var(--accent-strong);
   word-break: break-all;
   display: flex; align-items: center; gap: 8px;
@@ -999,7 +1002,7 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 
 /* misc */
 .kbd {
-  font-family: ui-monospace, Consolas, monospace; font-size: 10.5px;
+  font-family: ui-monospace, Consolas, monospace, "Noto Sans SC", "Noto Sans KR"; font-size: 10.5px;
   background: var(--surface-3); border: 1px solid var(--border-strong);
   border-bottom-width: 2px; border-radius: 5px; padding: 1px 5px; color: var(--text-dim);
 }
@@ -1159,7 +1162,7 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .pill.muted { background: var(--surface-2); color: var(--text-faint); border: 1px solid var(--border); border-radius: var(--radius-pill); padding: 1px 9px; font-size: 10.5px; }
 .row .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); flex-shrink: 0; }
 .row .dot.on { background: var(--success); box-shadow: 0 0 6px var(--success-line); }
-.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
+.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace, "Noto Sans SC", "Noto Sans KR"; }
 
 /* ============================================================
    1.3.0: history manager (per-workspace, search + clear ranges)

@@ -1,12 +1,16 @@
-// Pigeonhole - internal pigeonhole:// protocol.
+// Pigeonhole - internal protocols.
 //   pigeonhole://newtab?ws=<id>   -> the per-workspace new tab page
 //   pigeonhole://error?code=..&url=.. -> the styled network error page
+//   phfont://fonts/<file>           -> the bundled CJK font kit (v1.4.0;
+//     only whitelisted font files, served with bypassCSP so strict-CSP
+//     guest pages can load them - see main/cjk.js)
 // Both pages are self-contained HTML files under app/ntp and app/error; the
 // handler injects workspace data at serve time (newtab) so nothing sensitive
 // is baked into the files on disk.
 const path = require('path');
 const fs = require('fs');
 const { nativeTheme } = require('electron');
+const { serveFont } = require('./cjk');
 
 // resolved chrome theme, injected into the new tab page so the internal
 // pages match the chrome (Settings > Appearance > Theme)
@@ -75,15 +79,32 @@ function makeHandler(scope) {
   };
 }
 
+// The phfont:// handler: phfont://fonts/<file> -> bundled CJK font bytes.
+// Whitelist + memory cache live in main/cjk.js; the handler is stateless so
+// the default session and every workspace partition can share it.
+function fontHandler(request) {
+  try {
+    const u = new URL(request.url);
+    return serveFont(u.pathname);
+  } catch {
+    return new Response('Bad request', { status: 400 });
+  }
+}
+
 function registerProtocol(storeRef) {
   store = storeRef;
   const { protocol } = require('electron');
   protocol.handle('pigeonhole', makeHandler('default'));
+  // the CJK font kit rides its own scheme on the same sessions
+  try { protocol.handle('phfont', fontHandler); }
+  catch (e) { console.error('[protocol] phfont attach failed:', e.message); }
 }
 
 function attachProtocolToSession(ses) {
   try { ses.protocol.handle('pigeonhole', makeHandler('partition')); }
   catch (e) { console.error('[protocol] attach failed:', e.message); }
+  try { ses.protocol.handle('phfont', fontHandler); }
+  catch (e) { console.error('[protocol] phfont attach failed:', e.message); }
 }
 
 module.exports = { registerProtocol, attachProtocolToSession };

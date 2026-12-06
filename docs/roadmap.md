@@ -79,6 +79,24 @@ v1.1.0 release was retired with it); the beta channel moves on to the
 The 1.3.0 line is feature-complete and promoted to stable as v1.3.0
 (the v1.2.0 release was retired with it); the beta channel moves on.
 
+## Shipped in v1.4.0 (stable)
+
+- CJK text renders even when the operating system has no Chinese,
+  Japanese or Korean fonts at all: stripped-down Windows images, LTSC and
+  Server SKUs, clean VMs - machines where every han character, kana and
+  hangul syllable would otherwise be tofu boxes. The app carries its own
+  font kit (Noto Sans SC + a hangul-only Noto Sans KR slice, SIL OFL,
+  `app/fonts/`), serves it from the internal `phfont://` scheme (registered
+  with `bypassCSP`, so strict-CSP pages load it too), and paints it in as
+  the LAST family of every app stack plus an injection into every guest
+  page - so healthy systems keep their own fonts and never change by a
+  pixel. System-font-name aliases ("Microsoft YaHei", "MS Gothic",
+  "Malgun Gothic", ...) are gated behind a canvas tofu probe, so nothing
+  shadows the real fonts of a healthy machine. Known limit, documented:
+  a page whose font stack is generic-only (plain `sans-serif`) still
+  needs the OS language pack - Chromium resolves generic families against
+  the OS font set.
+
 ## Later
 
 - Nothing currently queued - the next line opens on the beta channel.

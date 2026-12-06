@@ -6,9 +6,14 @@ const { app, BrowserWindow, protocol, session, shell, nativeTheme } = require('e
 const path = require('path');
 const fs = require('fs');
 
-// The internal protocol must be registered before app ready.
+// The internal protocol must be registered before app ready. phfont:// is the
+// CJK font kit's own scheme (v1.4.0): it serves only bundled font bytes, but
+// with bypassCSP so even strict-CSP pages can load them - deliberately a
+// SEPARATE scheme from pigeonhole://, whose internal pages keep their own
+// CSP enforcement untouched.
 protocol.registerSchemesAsPrivileged([
-  { scheme: 'pigeonhole', privileges: { standard: true, secure: true, supportFetchAPI: false, corsEnabled: false } }
+  { scheme: 'pigeonhole', privileges: { standard: true, secure: true, supportFetchAPI: false, corsEnabled: false } },
+  { scheme: 'phfont', privileges: { standard: true, secure: true, supportFetchAPI: false, corsEnabled: false, bypassCSP: true } }
 ]);
 
 // WebRTC must never leak the real network identity: with a proxy exit, the
@@ -23,6 +28,7 @@ const { buildAppMenu, buildGuestMenu } = require('./menus');
 const { attachDownloadHandlers, initDownloads } = require('./downloads');
 const backups = require('./backups');
 const { registerProtocol, attachProtocolToSession } = require('./protocol');
+const cjk = require('./cjk');
 const { createUpdater } = require('./updater');
 const extensions = require('./extensions');
 const { registerProxyAuthHandler, applyAllProxies, wsIdOfWebContents } = require('./proxy');
@@ -380,6 +386,7 @@ app.whenReady().then(async () => {
   store.load();
   registerProxyAuthHandler();   // answers proxy auth from the encrypted store
   extensions.init();            // content-script injection + adshield tracking
+  cjk.init();                   // CJK font kit: bundled fonts into every guest
 
   if (process.argv.includes('--demo')) seedDemo();
 

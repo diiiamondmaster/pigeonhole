@@ -8,6 +8,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { cancelDownload } = require('./downloads');
 const extensions = require('./extensions');
+const cjk = require('./cjk');
 const { applyWorkspaceProxy } = require('./proxy');
 const pool = require('./proxypool');
 const backups = require('./backups');
@@ -656,6 +657,11 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     electron: process.versions.electron,
     chrome: process.versions.chrome
   }));
+
+  // the bundled CJK font kit, bytes for the chrome window's FontFaces
+  // (phfont:// is for guest pages; file:// origins cannot fetch it, so the
+  // chrome asks for the bytes directly - see main/cjk.js)
+  ipcMain.handle('ph:fonts-kit', () => cjk.fontsPayload());
 
   ipcMain.handle('ph:set-title', (_e, title) => {
     const w = getWindow();

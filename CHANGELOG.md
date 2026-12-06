@@ -1,5 +1,60 @@
 # Changelog
 
+## 1.4.0 - 2026-12-06 (stable channel)
+
+**Chinese, Japanese and Korean text now renders even when the operating
+system has no CJK fonts at all.** Stripped-down Windows images (LTSC and
+Server SKUs, clean VMs, old English installs without the East Asian
+language pack) render every han character, kana and hangul syllable as
+tofu boxes in every Chromium-based browser. Pigeonhole now carries its
+own font kit and paints it in as the LAST resort - the OS's own fonts
+are always preferred whenever they exist, so healthy systems never
+change by a pixel.
+
+### The kit
+
+- **Bundled fonts, SIL OFL**: Noto Sans SC (variable weight, ~30k
+  glyphs: han, kana, bopomofo, CJK punctuation and radicals) plus a
+  hangul-only slice of Noto Sans KR - together ~8.7 MB under
+  `app/fonts/`, license riding along.
+- **Served from `phfont://`**, a dedicated internal scheme registered
+  with `bypassCSP`, so even pages with strict Content-Security-Policies
+  (`font-src 'self'`) load the kit. Deliberately its own scheme, NOT
+  `pigeonhole://`, so the internal pages keep their own CSP enforcement.
+- **Guest pages** get the kit injected at dom-ready - the same wiring as
+  the built-in extensions - re-applied per navigation and after
+  idle-suspension re-attach.
+- **System-name aliases, gated by a tofu probe**: pages that NAME a
+  system CJK font ("Microsoft YaHei", "MS Gothic", "Malgun Gothic",
+  "PingFang SC", "Hiragino Kaku Gothic", ~60 names) get the kit on
+  blind machines - but only after a canvas probe proves that machine
+  really cannot render CJK (two different CJK strings drawing identical
+  .notdef ink; `document.fonts.check()` cannot be used for this - it
+  answers true for any family name in this Chromium). Healthy systems
+  never get the aliases, so nothing shadows their real fonts.
+- **The chrome, new tab page, error page and reader view** append the
+  kit families last in every font stack; the chrome window itself loads
+  the font bytes as in-memory FontFaces over a one-shot IPC at boot
+  (its `file://` origin cannot fetch the scheme).
+
+### Known limit (the honest one)
+
+A page whose font stack is generic-only (plain `sans-serif`, no CJK
+family named anywhere) still shows tofu on a CJK-blind OS: Chromium
+resolves generic families against the OS font set, and a webfont cannot
+claim generic family names (verified in the v1.4.0 dev spikes). CJK-
+facing sites overwhelmingly name their CJK fonts - those are covered;
+the generic-only tail is closed by installing the OS language pack.
+
+Verified end-to-end by the new 29-check cjkfonts suite: a fontconfig
+harness hides every CJK font from the whole app (a faithful stand-in for
+the stripped-down OS), then zh/ja/ko named stacks, the kit by name, the
+strict-CSP twin page, the new tab page and the chrome itself must all
+render real glyphs on the blind leg - while the healthy leg proves the
+system keeps its own fonts and the aliases stay out. Regression suites
+green on the same tree: inject 8/8, theme 24/24, wsswitch 30/30,
+history 26/26, extensions 31/31.
+
 ## 1.3.0 - 2026-12-05 (stable channel)
 
 **The 1.3.0 line promoted to stable.** Everything that shipped across
