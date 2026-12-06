@@ -609,7 +609,9 @@ export function render(wsId) {
       title: t.title || t.url,
       'data-tab': t.id,
       onclick: () => activateTab(wsId, t.id),
-      onauxclick: (e) => { if (e.button === 1) closeTab(wsId, t.id); },
+      // a pinned tab is protected from the accidental middle-click close
+      // (unpin first, or use the context menu - pin means keep)
+      onauxclick: (e) => { if (e.button === 1 && !t.pinned) closeTab(wsId, t.id); },
       oncontextmenu: (e) => { e.preventDefault(); tabMenu(e, wsId, t.id); }
     },
       fav,
@@ -648,9 +650,17 @@ function initTabDrag() {
     if (!tabEl) return;
     drag = { wsId: S.getActiveWsId(), tabId: tabEl.getAttribute('data-tab'), el: tabEl,
       startX: e.clientX, startY: e.clientY, moved: false, pointerId: e.pointerId };
-    tabEl.setPointerCapture?.(e.pointerId);
+    try { tabEl.setPointerCapture?.(e.pointerId); } catch { } // synthetic pointers cannot capture - the drag still works
   });
-  strip.addEventListener('pointermove', (e) => {
+  // pointerdown owns the strip (it must start ON a tab); move/up/cancel live
+  // on WINDOW: with capture engaged they bubble from the captured node, but
+  // capture can be missing (synthetic pointers) or implicitly released when
+  // the pressed node is replaced by a mid-drag re-render - then a release
+  // outside the strip (over the sidebar, the webview area) would strand the
+  // drag: dangling userSelect:none, a half-armed reorder. finish() is
+  // idempotent (drag=null guards) so the extra window calls are no-ops when
+  // the drag already ended.
+  const onMove = (e) => {
     if (!drag || e.pointerId !== drag.pointerId) return;
     // the strip re-renders constantly (favicons, titles); the node captured
     // at pointerdown can be replaced before the drag even engages - look the
@@ -669,20 +679,34 @@ function initTabDrag() {
     }
     e.preventDefault();
     // live reorder: compare the POINTER position to sibling midpoints (the
-    // dragged node itself has not moved yet, so its own rect is useless here)
+    // dragged node itself has not moved yet, so its own rect is useless here).
+    // Pinned-block integrity: a PINNED tab only reorders against pinned
+    // siblings (pointer past the last pin clamps it to the end of the pinned
+    // block); an UNPINNED tab skips the pinned block entirely (it parks after
+    // the last pin - Chrome parity). The drop-at-end branch fires on the last
+    // sibling OF THE DRAG'S OWN GROUP - its next sibling is a group boundary
+    // (the newtab button or a pin/unpin transition) - NOT on the strip's
+    // lastElementChild, which is the newtab BUTTON: the old check could never
+    // match, so the right half of the last tab was a dead drop zone and a
+    // pinned tab could not move right within its block at all.
     const px = e.clientX;
+    const dragPinned = drag.el.classList.contains('pinned');
     const sibs = [...strip.querySelectorAll('.tab')].filter(n => n !== drag.el);
     for (const s of sibs) {
+      const sPinned = s.classList.contains('pinned');
+      if (sPinned !== dragPinned) continue;
       const r = s.getBoundingClientRect();
       if (r.width < 4) continue;
       if (px < r.left + r.width / 2 && s.previousElementSibling !== drag.el) {
         s.parentNode.insertBefore(drag.el, s); break;
       }
-      if (px > r.left + r.width / 2 && s.nextElementSibling !== drag.el && s === s.parentNode.lastElementChild) {
-        s.parentNode.insertBefore(drag.el, s.nextSibling); break;
+      const nxt = s.nextElementSibling;
+      const endOfGroup = !nxt || nxt.classList.contains('newtab-btn') || nxt.classList.contains('pinned') !== sPinned;
+      if (px > r.left + r.width / 2 && nxt !== drag.el && endOfGroup) {
+        s.parentNode.insertBefore(drag.el, nxt); break;
       }
     }
-  });
+  };
   const finish = (e) => {
     if (!drag || (e && e.pointerId !== drag.pointerId)) return;
     const { wsId, moved } = drag;
@@ -690,13 +714,18 @@ function initTabDrag() {
     drag = null;
     document.body.style.userSelect = '';
     el?.classList.remove('dragging');
-    el?.releasePointerCapture?.(e?.pointerId);
+    try { el?.releasePointerCapture?.(e?.pointerId); } catch { }
     if (!moved || !el) return;
     if (el.isConnected) {
       // sync the model to the DOM order the user just chose
       const order = [...qs('#tabstrip').querySelectorAll('.tab')].map(n => n.getAttribute('data-tab'));
       const l = tabs.get(wsId) || [];
       l.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+      // pinned-block invariant safety net: whatever the DOM showed mid-drag,
+      // the stored order keeps pins first (stable partition preserves each
+      // group's relative order) so restoreWorkspace never scatters pins
+      const pins = l.filter(x => x.pinned), rest = l.filter(x => !x.pinned);
+      l.length = 0; l.push(...pins, ...rest);
       persist(wsId);
       render(wsId);
       // the click that follows a drag would re-activate the dragged tab - swallow it once
@@ -706,8 +735,9 @@ function initTabDrag() {
       bus.emit('tabs-reordered', { wsId });
     }
   };
-  strip.addEventListener('pointerup', finish);
-  strip.addEventListener('pointercancel', finish);
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', finish);
+  window.addEventListener('pointercancel', finish);
 }
 
 // pinned tabs (beta.7): compact favicon-first tabs at the strip's left;
