@@ -224,6 +224,102 @@ async function main() {
   }, [wsA]);
   check('SW7 per-tab zoom survives suspension (model + guest factor)', Math.abs(zoomState.model - 1.2) < 0.01 && zoomState.factor && Math.abs(zoomState.factor - 1.2) < 0.01, JSON.stringify(zoomState));
 
+  // ---- SW9. tab drag engine: drop-at-end, pinned-block integrity, middle-click pin protection ----
+  // (run 17) triage found two real bugs in initTabDrag: (1) the drop-at-end
+  // branch compared a .tab to the strip's lastElementChild - which is the
+  // newtab BUTTON, so the condition could never match and dropping a tab on
+  // the right half of the last tab never fired; (2) drag ignored pinned-ness
+  // entirely - a pin could be dragged out of the pinned block (scattering the
+  // 34px compact tabs mid-strip), an unpinned tab could drop inside it, and
+  // the stored order broke the pins-first invariant across restarts. Also:
+  // middle-click closed pinned tabs - pin now protects from accidental close.
+  console.log('\n== SW9. tab drag engine ==');
+  const wsD = await newWs();
+  await switchTo(wsD); await sleep(500);
+  await ev(async ([wsD]) => {
+    const Tabs = await import('/js/tabs.js');
+    while (Tabs.list(wsD).length < 4) Tabs.createTab(wsD, { url: 'pigeonhole://newtab?ws=' + wsD, active: false, render: false });
+    return true;
+  }, [wsD]);
+  await ev(async ([wsD]) => {
+    const Tabs = await import('/js/tabs.js');
+    Tabs.togglePin(wsD, Tabs.list(wsD).map(t => t.id)[0]);
+    return true;
+  }, [wsD]);
+  await sleep(120);
+  await ev(async ([wsD]) => {
+    const Tabs = await import('/js/tabs.js');
+    Tabs.togglePin(wsD, Tabs.list(wsD).map(t => t.id)[1]);
+    return true;
+  }, [wsD]);
+  await sleep(120);
+  const uiCdp = await page.context().newCDPSession(page);
+  const rectsOf = () => ev(() => [...document.querySelectorAll('#tabstrip .tab')].map(el => {
+    const r = el.getBoundingClientRect();
+    return { id: el.getAttribute('data-tab'), pinned: el.classList.contains('pinned'), x: r.x, y: r.y, w: r.width, h: r.height };
+  }));
+  const dragTab = async (from, toX) => {
+    const y = Math.round(from.y + from.h / 2), x0 = Math.round(from.x + from.w / 2);
+    await uiCdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: x0, y, button: 'left', buttons: 1, clickCount: 1 });
+    await uiCdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x0 + Math.sign(toX - x0) * 16, y, button: 'none', buttons: 1 });
+    await uiCdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(toX), y, button: 'none', buttons: 1 });
+    await uiCdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: Math.round(toX), y, button: 'left', buttons: 0, clickCount: 1 });
+    await sleep(220);
+  };
+  const midClick = async (r) => {
+    const x = Math.round(r.x + r.w / 2), y = Math.round(r.y + r.h / 2);
+    await uiCdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'middle', buttons: 4, clickCount: 1 });
+    await uiCdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'middle', buttons: 0, clickCount: 1 });
+    await sleep(250);
+  };
+
+  // SW9a the dead zone: drop the first unpinned tab on the RIGHT HALF of the last tab
+  let rects = await rectsOf();
+  const pinCount = rects.filter(r => r.pinned).length;
+  const dragSrc = rects.filter(r => !r.pinned)[0];
+  const lastRect = rects[rects.length - 1];
+  await dragTab(dragSrc, lastRect.x + lastRect.w * 0.85);
+  const m9a = await tabIds(wsD), s9a = await stripIds();
+  check('SW9a dropping past the LAST tab midpoint lands the tab at the END (dead zone fixed)',
+    m9a[m9a.length - 1] === dragSrc.id && JSON.stringify(m9a) === JSON.stringify(s9a), JSON.stringify({ m: m9a, s: s9a }));
+
+  // SW9b an unpinned tab dropped over the pinned block parks AFTER the last pin
+  rects = await rectsOf();
+  const lastU = rects.filter(r => !r.pinned).pop();
+  const pinRect = rects.find(r => r.pinned);
+  await dragTab(lastU, pinRect.x - 24);
+  const m9b = await tabIds(wsD), s9b = await stripIds();
+  check('SW9b an unpinned tab dropped over the pinned block parks after the last pin (block integrity)',
+    m9b[pinCount] === lastU.id && JSON.stringify(m9b) === JSON.stringify(s9b), JSON.stringify({ m: m9b, s: s9b }));
+
+  // SW9c a pinned tab dragged right clamps INSIDE its own block
+  rects = await rectsOf();
+  const pinA = rects.filter(r => r.pinned)[0], pinB = rects.filter(r => r.pinned)[1];
+  await dragTab(pinA, pinB.x + pinB.w + 14);
+  const m9c = await tabIds(wsD), s9c = await stripIds();
+  const pinIds = rects.filter(r => r.pinned).map(r => r.id);
+  check('SW9c a pinned tab dragged right clamps inside its block (pins swap, boundary holds)',
+    m9c[pinCount - 1] === pinA.id && pinIds.every(id => m9c.slice(0, pinCount).includes(id)) &&
+    JSON.stringify(m9c) === JSON.stringify(s9c), JSON.stringify({ m: m9c, s: s9c, pinIds }));
+
+  // SW9d middle-click: pinned protected, unpinned still closes
+  rects = await rectsOf();
+  const pinMid = rects.filter(r => r.pinned)[1];
+  await midClick(pinMid);
+  const m9d = await tabIds(wsD);
+  check('SW9d middle-click does NOT close a pinned tab (pin means keep)', m9d.includes(pinMid.id), JSON.stringify(m9d));
+  rects = await rectsOf();
+  const unpMid = rects.filter(r => !r.pinned).pop();
+  await midClick(unpMid);
+  const m9e = await tabIds(wsD);
+  check('SW9d middle-click still closes an unpinned tab', !m9e.includes(unpMid.id), JSON.stringify(m9e));
+
+  const tsrc = fs.readFileSync(path.join(ROOT, 'app/js/tabs.js'), 'utf8');
+  check('SW9e the drop-at-end branch matches a GROUP boundary, not the strip lastElementChild',
+    !tsrc.includes('s === s.parentNode.lastElementChild') && tsrc.includes("nxt.classList.contains('newtab-btn')"));
+  check('SW9e finish() enforces the pins-first order (stable partition safety net)',
+    tsrc.includes('l.length = 0; l.push(...pins, ...rest);'));
+
   console.log('\n== SW8. source tripwires ==');
   const src = fs.readFileSync(path.join(ROOT, 'app/js/tabs.js'), 'utf8');
   check('SW8a render() guards on the ACTIVE workspace (the strip is global)', src.includes('if (wsId !== S.getActiveWsId()) return;'));
