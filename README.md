@@ -49,6 +49,14 @@ adds on top:
   (ad blocking with Basic/Standard/Strict levels, per-site pause, and a
   visible blocked count), and **Google Consent Helper** (auto-dismisses the
   "Before you continue" cookie wall on Google and YouTube pages).
+- **CJK-safe rendering.** Chinese, Japanese and Korean text renders even
+  when the host OS has no CJK fonts installed at all (stripped-down
+  Windows images, LTSC/Server SKUs, clean VMs - machines where every han
+  character would otherwise be tofu boxes). Pigeonhole carries its own
+  Noto Sans SC + hangul font kit, serves it from an internal scheme into
+  every page, and uses it strictly as the last fallback: systems that
+  already have CJK fonts keep their own, and pages keep whatever font
+  they ask for.
 - **Appearance settings.** Interface scale and workspace tile
   size are adjustable in Settings → Appearance; the active workspace is
   called out with a hue line under the top bar, and each tile carries a
@@ -239,6 +247,15 @@ hides or shows the sidebar while the shell around the page has focus).
   [docs/roadmap.md](docs/roadmap.md). The beta channel moves on to the
   next line.
 
+- **v1.4.0 shipped - CJK-safe rendering.** Chinese, Japanese and Korean
+  text renders even when the OS has no CJK fonts at all (LTSC/Server
+  images, clean VMs): a bundled Noto font kit served from the internal
+  `phfont://` scheme into every guest page and the last family of every
+  app stack - aliases for the common system CJK font names are gated
+  behind a tofu probe, so healthy systems never change by a pixel.
+  See [CHANGELOG.md](CHANGELOG.md) and
+  [docs/how-it-works.md](docs/how-it-works.md).
+
 ## For developers
 
 ```bash
@@ -250,13 +267,16 @@ npm run shots      # capture every UI state to dev-shots/
 
 The chrome is dependency-free HTML/CSS/ES modules under `app/`; the main
 process (state store, IPC, sessions, menus, downloads, internal protocol,
-self-updater) lives under `main/`. Fifteen E2E suites live in `scripts/`
+self-updater) lives under `main/`. Sixteen E2E suites live in `scripts/`
 (`test-*.mjs` - wizard/form flows, extensions, theme, history, tab-strip
-integrity, idle suspension, proxy pool and more; each runs standalone with
-`node scripts/test-<name>.mjs` against a real Electron window). Start with
+integrity, idle suspension, the CJK font kit, proxy pool and more; each runs
+standalone with `node scripts/test-<name>.mjs` against a real Electron
+window). Start with
 [docs/how-it-works.md](docs/how-it-works.md).
 
 ## License
 
 [MIT](LICENSE). Pigeonhole ships Chromium and Electron; their licenses are
-included with every build (`LICENSES.chromium.html`).
+included with every build (`LICENSES.chromium.html`). The bundled CJK font
+kit is Google Noto (Noto Sans SC + a Noto Sans KR slice), SIL Open Font
+License 1.1 - the license file rides along in `app/fonts/OFL.txt`.
