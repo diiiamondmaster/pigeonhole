@@ -32,13 +32,13 @@ const READER_JS = `(() => {
   box.id = ID;
   box.style.cssText = 'position:fixed;inset:0;z-index:2147483647;overflow:auto;background:#f6f1e7;color:#26221a;';
   const inner = document.createElement('div');
-  inner.style.cssText = 'max-width:42em;margin:0 auto;padding:48px 24px 120px;font:17px/1.75 Georgia,"Times New Roman",serif;';
+  inner.style.cssText = 'max-width:42em;margin:0 auto;padding:48px 24px 120px;font:17px/1.75 Georgia,"Times New Roman",serif,"Noto Sans SC","Noto Sans KR";';
   const h1 = document.createElement('h1');
   h1.textContent = title;
-  h1.style.cssText = 'font:700 28px/1.25 system-ui,sans-serif;margin:0 0 8px;color:#191512;';
+  h1.style.cssText = 'font:700 28px/1.25 system-ui,sans-serif,"Noto Sans SC","Noto Sans KR";margin:0 0 8px;color:#191512;';
   const src_ = document.createElement('div');
   src_.textContent = location.hostname;
-  src_.style.cssText = 'font:13px system-ui,sans-serif;color:#8a7d63;margin:0 0 32px;';
+  src_.style.cssText = 'font:13px system-ui,sans-serif,"Noto Sans SC","Noto Sans KR";color:#8a7d63;margin:0 0 32px;';
   const content = document.createElement('div');
   content.innerHTML = src.innerHTML;
   // strip the loud bits: scripts, styles, iframes, ads, forms, nav
@@ -50,7 +50,7 @@ const READER_JS = `(() => {
   content.querySelectorAll('a').forEach(a => { a.style.color = '#8a5a19'; });
   const close = document.createElement('button');
   close.textContent = '\\u00d7  close reader';
-  close.style.cssText = 'position:fixed;top:12px;right:16px;z-index:2147483648;background:#26221a;color:#f6f1e7;border:none;border-radius:99px;padding:8px 16px;font:600 13px system-ui,sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.25);';
+  close.style.cssText = 'position:fixed;top:12px;right:16px;z-index:2147483648;background:#26221a;color:#f6f1e7;border:none;border-radius:99px;padding:8px 16px;font:600 13px system-ui,sans-serif,"Noto Sans SC","Noto Sans KR";cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.25);';
   close.onclick = () => box.remove();
   inner.append(h1, src_, content);
   box.append(inner, close);

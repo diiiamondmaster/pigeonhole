@@ -106,6 +106,9 @@ contextBridge.exposeInMainWorld('pigeonhole', {
     fullscreen: () => invoke('ph:app-fullscreen'),
     pickDownloadsDir: () => invoke('ph:pick-downloads-dir')
   },
+  fonts: {
+    kit: () => invoke('ph:fonts-kit')
+  },
   onEvent: (cb) => {
     ipcRenderer.on('ph-event', (_e, data) => { try { cb(data); } catch { } });
   },
