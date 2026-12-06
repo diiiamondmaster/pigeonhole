@@ -97,9 +97,21 @@ The 1.3.0 line is feature-complete and promoted to stable as v1.3.0
   needs the OS language pack - Chromium resolves generic families against
   the OS font set.
 
+## Shipped in the 1.4.1 line (beta since v1.4.1-beta.1)
+
+- Waking a slept workspace is lazy now. The five-minute sweep (1.3.0)
+  put hidden workspaces to sleep, but the first switch back rebuilt EVERY
+  tab's webview in one go - a ten-tab workspace spawned ten guest
+  renderers and ten page loads at once, a wake-up spike right after the
+  machine had just been un-burdened. Only the tab you return to
+  re-attaches now; the rest attach on their first activation, the same
+  on-demand path background tab creation already used. Background tab
+  creation keeps its eager attach (browser parity).
+
 ## Later
 
-- Nothing currently queued - the next line opens on the beta channel.
+- Nothing currently queued - the 1.4.1 line just opened on the beta
+  channel.
 
 ## Not planned
 

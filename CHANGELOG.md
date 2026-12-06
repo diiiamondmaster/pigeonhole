@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.4.1-beta.1 - 2026-12-06 (beta channel)
+
+**Waking a slept workspace stops being a spike.** The 1.3.0 suspension
+work (beta.8) tore hidden workspaces' webviews down after five idle
+minutes - but the first switch back rebuilt EVERY tab's webview in one
+go: a ten-tab workspace spawned ten guest renderers and started ten
+page loads simultaneously, so the machine that was just un-burdened
+took a wake-up spike and the workspace took seconds to become
+interactive. The wake is lazy now:
+
+- **Only the tab you return to re-attaches.** switchWorkspace (and the
+  first-open-after-boot and navigate/reload attach fallbacks) attach the
+  active tab's webview only; every other tab stays suspended with its
+  strip entry and attaches on its first activation - the same on-demand
+  path background tab creation already used. activateTab's on-demand
+  attach is hardened to self-heal any missing view, so suspended ==
+  no-webview everywhere.
+- **Background tab creation keeps its eager attach** (browser parity:
+  a middle-click or Ctrl+click tab is meant to load ready).
+- Gate coverage moved with the behavior: the wssync suite grew to 24
+  checks (active-only wake asserted, on-demand attach verified), and a
+  uifix tripwire was re-pinned to the new call form.
+
+The beta line also carries the v1.4.0 stable work from main (merged:
+the CJK font kit - Noto SC + hangul fallbacks for fontless systems).
+Gate: SIXTEEN suites, 383 checks green.
+
 ## 1.4.0 - 2026-12-06 (stable channel)
 
 **Chinese, Japanese and Korean text now renders even when the operating
