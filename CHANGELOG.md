@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.4.1-beta.2 - 2026-12-06 (beta channel)
+
+**The tab strip drag engine got a correctness pass.** Two real bugs from
+triage, plus a hardening:
+
+- **Dragging a tab to the end of the strip never worked.** The
+  drop-at-end branch compared the dragged tab against the strip's last
+  element child - which is the new-tab BUTTON, so the condition could
+  never match. The right half of the last tab was a dead drop zone (and
+  a pinned tab could not move right within its block at all).
+- **Dragging ignored pinned tabs.** A pinned tab (compact, favicon-only)
+  could be dragged out of the pinned block and scattered mid-strip; an
+  unpinned tab could drop inside the block; the stored order kept
+  whatever mess resulted, so the pins-first layout broke across
+  restarts. Pins now reorder only among themselves, unpinned tabs park
+  after the last pin, and the model always stores pins first.
+- **Middle-click no longer closes a pinned tab.** A pin means keep:
+  unpin first, or use the context menu. Middle-click still closes
+  unpinned tabs.
+- **A release outside the strip can no longer strand a drag.** The
+  move/release listeners live on the window now - a drop over the
+  sidebar or the page area ends the drag cleanly instead of leaving
+  text selection frozen.
+
+Gate coverage moved with the behavior: the wssync suite grew to 31
+checks (real CDP mouse drags against the live strip), gate now sixteen
+suites / 390 checks, green.
+
 ## 1.4.1-beta.1 - 2026-12-06 (beta channel)
 
 **Waking a slept workspace stops being a spike.** The 1.3.0 suspension

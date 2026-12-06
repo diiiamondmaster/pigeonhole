@@ -107,6 +107,15 @@ The 1.3.0 line is feature-complete and promoted to stable as v1.3.0
   re-attaches now; the rest attach on their first activation, the same
   on-demand path background tab creation already used. Background tab
   creation keeps its eager attach (browser parity).
+- Tab drag engine correctness pass (beta.2). Dragging a tab to the end
+  of the strip never worked (the drop-at-end check compared the tab to
+  the strip's lastElementChild - the new-tab BUTTON - and could never
+  match), and drag ignored pinned tabs entirely: pins could scatter
+  mid-strip, unpinned tabs could drop into the pinned block, and the
+  stored order broke the pins-first layout across restarts. Pins now
+  reorder only among themselves, unpinned tabs park after the last pin,
+  middle-click no longer closes a pinned tab, and a release outside the
+  strip ends the drag cleanly (move/release listeners on window).
 
 ## Later
 
