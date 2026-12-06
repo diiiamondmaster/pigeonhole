@@ -164,7 +164,7 @@ export function destroyWorkspace(wsId) {
 }
 
 // ---------- restore / boot ----------
-export function restoreWorkspace(wsId, storedTabs, { lazy = false } = {}) {
+export function restoreWorkspace(wsId, storedTabs, { lazy = false, activeOnly = false } = {}) {
   mountWorkspace(wsId);
   const list = (storedTabs || []).map(t => ({
     id: t.id || newTabId(),
@@ -180,7 +180,7 @@ export function restoreWorkspace(wsId, storedTabs, { lazy = false } = {}) {
   if (!list.length) list.push(makeTab(wsId, { url: NTP(wsId), active: true }));
   tabs.set(wsId, list);
   if (!list.some(t => t.active)) list[0].active = true;
-  if (!lazy) ensureWebviews(wsId);
+  if (!lazy) ensureWebviews(wsId, { activeOnly });
   return list;
 }
 
@@ -189,11 +189,21 @@ function makeTab(wsId, { url, active }) {
 }
 
 // ---------- webviews ----------
-export function ensureWebviews(wsId) {
+export function ensureWebviews(wsId, { activeOnly = false } = {}) {
   const c = containers.get(wsId);
   if (!c) return;
+  const activeId = currentTab(wsId)?.id;
   for (const t of tabs.get(wsId) || []) {
     if (!c.views.has(t.id)) {
+      if (activeOnly && t.id !== activeId) {
+        // lazy wake (the suspension counterpart): attach ONLY the tab the user
+        // is looking at; the others keep their strip entries and stay
+        // suspended. Invariant kept: t.suspended === true means "no webview in
+        // the container" - activateTab rebuilds on that flag the moment such a
+        // tab is opened, so the first click loads that page and nothing else.
+        t.suspended = true;
+        continue;
+      }
       t.suspended = false;
       c.views.set(t.id, buildWebview(wsId, t));
       if (t.active) syncViewVisibility(wsId);
@@ -397,7 +407,10 @@ export function activateTab(wsId, tabId, { render: doRender = true } = {}) {
   const t = l.find(x => x.id === tabId);
   if (!t) return;
   l.forEach(x => x.active = x.id === tabId);
-  if (t.suspended) {
+  // attach on demand: any tab without a webview (suspended by the idle sweep
+  // or skipped by a lazy wake) builds right here - the click loads that page
+  // and only that page
+  if (t.suspended || !containers.get(wsId)?.views.has(t.id)) {
     const c = containers.get(wsId);
     if (!c.views.has(t.id)) { c.views.set(t.id, buildWebview(wsId, t)); }
     t.suspended = false;
@@ -414,7 +427,7 @@ export function navigate(wsId, url) {
   if (!t) return createTab(wsId, { url, active: true });
   const c = containers.get(wsId);
   let wv = c?.views.get(t.id);
-  if (!wv) { ensureWebviews(wsId); wv = c?.views.get(t.id); }
+  if (!wv) { ensureWebviews(wsId, { activeOnly: true }); wv = c?.views.get(t.id); }
   t.url = url; t.lastError = null;
   loadWebview(wv, t);
   render(wsId);
@@ -452,7 +465,7 @@ export function goForward(wsId) { try { webviewOf(wsId)?.goForward(); } catch { 
 export function reload(wsId, { hard = false } = {}) {
   const t = currentTab(wsId);
   let wv = webviewOf(wsId, t);
-  if (!wv && t) { ensureWebviews(wsId); wv = webviewOf(wsId, t); }
+  if (!wv && t) { ensureWebviews(wsId, { activeOnly: true }); wv = webviewOf(wsId, t); }
   if (!wv || !t) return;
   let cur = '';
   try { cur = wv.getURL() || ''; } catch { }
@@ -532,11 +545,14 @@ export function switchWorkspace(wsId, { fromBoot = false } = {}) {
   // containers of workspaces never opened yet
   const w = S.ws(wsId);
   if (w && !containers.has(wsId)) {
-    restoreWorkspace(wsId, S.tabsFor(wsId), { lazy: false });
+    restoreWorkspace(wsId, S.tabsFor(wsId), { lazy: false, activeOnly: true });
     // restoreWorkspace may have mounted the container - mark it active now
     containers.get(wsId)?.root.classList.add('active');
   } else {
-    ensureWebviews(wsId);
+    // lazy wake: entering a workspace (slept by the sweep, or untouched since
+    // boot) attaches only the active tab - one guest renderer instead of one
+    // per tab, so coming back is instant instead of a spawn-and-load burst
+    ensureWebviews(wsId, { activeOnly: true });
   }
   render(wsId);
   bus.emit('ws-activated', { wsId, fromBoot });
