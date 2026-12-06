@@ -39,8 +39,8 @@ adds on top:
   *Direct/Auto/Proxy* chip, **Test exit IP** command and routing dots prove
   the exit. Community exits: HTTPS stays end-to-end encrypted, but the
   volunteer operator sees plain-HTTP and the exit IP is theirs. Turn on
-  *Beta updates* (Settings → About) to ride the beta line (the 1.3.0
-  work in progress).
+  *Beta updates* (Settings → About) to ride pre-release builds of
+  the next line instead of waiting for stable.
 - **Built-in extensions.** Small features that ship inside the app,
   each switched on or off individually - from the puzzle button in the top
   bar or Settings → Extensions: a spell checker with right-click corrections,
@@ -225,13 +225,19 @@ hides or shows the sidebar while the shell around the page has focus).
   page automatically, the sidebar shows per-workspace route status dots,
   the vault can export and import, and workspaces sharing one exit are
   flagged. See [CHANGELOG.md](CHANGELOG.md).
-- **1.3.0 feature-complete on the beta channel:** the quick switcher
-  shipped first (`Ctrl+P` for more than nine workspaces), then
-  per-workspace user-agent override (Workspace settings -> User agent),
-  per-workspace history management (`Ctrl+H`: search, per-entry delete,
-  confirmed range clears) and a light theme (Settings -> Appearance ->
-  Color scheme: System / Dark / Light, live OS following). See
-  [docs/roadmap.md](docs/roadmap.md).
+- **v1.3.0 shipped - the 1.3.0 line promoted to stable.** The
+  `Ctrl+P` workspace quick switcher, per-workspace user-agent override
+  (Workspace settings -> User agent), per-workspace history management
+  (`Ctrl+H`: search, per-entry delete, confirmed range clears) and the
+  light theme (Settings -> Appearance -> Color scheme: System / Dark /
+  Light, live OS following) - plus the beta-line reliability work:
+  honest tab strip across workspaces, hidden workspaces sleeping after
+  five idle minutes so long sessions stay fast, every README-advertised
+  shortcut working from inside pages, Ctrl+wheel zoom, and no more
+  random error dialogs (a bounded error log records what really
+  happened). See [CHANGELOG.md](CHANGELOG.md) and
+  [docs/roadmap.md](docs/roadmap.md). The beta channel moves on to the
+  next line.
 
 ## For developers
 
@@ -244,9 +250,10 @@ npm run shots      # capture every UI state to dev-shots/
 
 The chrome is dependency-free HTML/CSS/ES modules under `app/`; the main
 process (state store, IPC, sessions, menus, downloads, internal protocol,
-self-updater) lives under `main/`. The E2E suites live in `scripts/`
-(`e2e-suite.mjs` for the wizard/form-engine/tab flows, `test-updater.mjs`
-for the self-updater against a mock GitHub API). Start with
+self-updater) lives under `main/`. Fifteen E2E suites live in `scripts/`
+(`test-*.mjs` - wizard/form flows, extensions, theme, history, tab-strip
+integrity, idle suspension, proxy pool and more; each runs standalone with
+`node scripts/test-<name>.mjs` against a real Electron window). Start with
 [docs/how-it-works.md](docs/how-it-works.md).
 
 ## License
