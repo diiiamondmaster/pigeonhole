@@ -11,8 +11,9 @@
 //   SW4 sweepIdleWorkspaces({force}) tears hidden workspaces' webviews down
 //       (views cleared, DOM webview count drops, tabs suspended, metadata kept)
 //   SW5 the ACTIVE workspace is never swept
-//   SW6 switching back after suspension re-attaches (views rebuilt, page
-//       reloads, strip correct from preserved metadata)
+//   SW6 switching back after suspension lazy-wakes: the ACTIVE tab attaches
+//       and reloads; background tabs stay suspended until first opened
+//       (on-demand attach); strip correct from preserved metadata
 //   SW7 per-tab zoom survives a suspend/resume cycle
 //   SW8 source tripwires: render() active-ws guard, exported threshold,
 //       switchWorkspace idle bookkeeping, sweep interval, dom-ready zoom re-apply
@@ -169,12 +170,12 @@ async function main() {
   check('SW4d the ACTIVE workspace kept its views (never swept)', bViews >= 1, String(bViews));
   check('SW4e suspended tabs keep url+title metadata', aModel.length === 2 && aModel.every(t => /mark|chatty/.test(t.url)) && aModel.every(t => t.suspended === true), JSON.stringify(aModel));
 
-  console.log('\n== SW6/SW7. switch back after suspension re-attaches ==');
+  console.log('\n== SW6/SW7. switch back after suspension lazy-wakes (active tab only) ==');
   await switchTo(wsA); await sleep(1500);
   const backViews = await viewsOf(wsA);
   const domsBack = await domWebviews();
-  check('SW6a views rebuilt on entry', backViews === 2, String(backViews));
-  check('SW6b DOM webviews restored', domsBack === afterDoms + 2, `${afterDoms} + 2 -> ${domsBack}`);
+  check('SW6a lazy wake attaches the ACTIVE tab only (one view, not one per tab)', backViews === 1, String(backViews));
+  check('SW6b DOM webviews restored for the active tab only', domsBack === afterDoms + 1, `${afterDoms} + 1 -> ${domsBack}`);
   const reattached = await ev(async ([wsA]) => {
     const Tabs = await import('/js/tabs.js');
     const t = Tabs.list(wsA).find(t => t.active);
@@ -184,6 +185,26 @@ async function main() {
   const stripAfterResume = await stripIds();
   const aTabs2 = await tabIds(wsA);
   check('SW6d the strip shows the resumed ws correctly from metadata', stripAfterResume.length === aTabs2.length && stripAfterResume.every((id, i) => id === aTabs2[i]), JSON.stringify(stripAfterResume));
+
+  // the other half of the lazy wake: the skipped background tab attaches on
+  // its first activation - the click loads that page and only that page
+  const onDemand = await ev(async ([wsA]) => {
+    const Tabs = await import('/js/tabs.js');
+    const bg = Tabs.list(wsA).find(t => !t.active && t.suspended);
+    if (!bg) return null;
+    Tabs.activateTab(wsA, bg.id);
+    return { id: bg.id, url: bg.url };
+  }, [wsA]);
+  await sleep(1200);
+  const odViews = await viewsOf(wsA);
+  const odDoms = await domWebviews();
+  const odAlive = await ev(async ([wsA]) => {
+    const Tabs = await import('/js/tabs.js');
+    const t = Tabs.list(wsA).find(x => x.active);
+    return { suspended: !!t.suspended, domReady: !!t.domReady, n: await Tabs.webviewOf(wsA, t).executeJavaScript('document.getElementById("n")?.textContent || ""', false) };
+  }, [wsA]);
+  check('SW6e the skipped background tab attaches on first activation (wake completes)', onDemand && odViews === 2 && odDoms === afterDoms + 2, JSON.stringify({ onDemand, views: odViews, doms: odDoms }));
+  check('SW6f the on-demand tab is alive and no longer suspended', odAlive && odAlive.suspended === false && odAlive.domReady === true && odAlive.n !== '', JSON.stringify(odAlive));
 
   // zoom across a suspend/resume cycle
   await ev(async ([wsA]) => {
