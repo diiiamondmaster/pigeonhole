@@ -100,6 +100,10 @@ adds on top:
   (or reopening) a tab scrolls it into view, and the mouse wheel scrolls
   the strip horizontally - the scrollbar is hidden, so the wheel is the
   affordance.
+- **New tabs never wake the sleeping ones.** Hidden workspaces sleep to
+  save memory; opening a tab - Ctrl+T, a link, or a background open -
+  attaches just that tab's renderer while the suspended ones stay asleep
+  until you actually click them.
 - **Workspace groups and duplication.** File tiles into named, collapsible
   sidebar groups by drag or right-click; duplicate a workspace to clone its
   tabs, route and group with a fresh identity pre-armed in the wizard -

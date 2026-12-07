@@ -36,7 +36,11 @@ point of view, two unrelated browsers on the same screen.
   when you switch back to it. A long session of opening workspaces and tabs
   used to keep every guest renderer process alive for the whole day, which
   steadily slowed the machine down; now the resident cost is bounded by what
-  you are actually looking at.
+  you are actually looking at. Creating a tab keeps the same rule: the new
+  tab gets its renderer immediately (a background open starts loading too),
+  and the suspended ones stay asleep until you open them - the first
+  Ctrl+T in a freshly restored workspace no longer spawns every guest at
+  once.
 
 ## The chrome renderer
 
@@ -44,7 +48,7 @@ point of view, two unrelated browsers on the same screen.
 
 | Module | Responsibility |
 | --- | --- |
-| `tabs.js` | tab strip + webview lifecycle (partitions, nav events, error pages); pointer-based drag reorder with pinned-block integrity - pins reorder only inside their own block, unpinned tabs park after it, and move/up/cancel live on `window` so a release outside the strip can't strand a half-drag; closed-tab reopens restore the pin and the original position; an overflowed strip keeps its scroll position across renders, scrolls the newly-active tab into view on activation, and the wheel scrolls it horizontally (the scrollbar is hidden) |
+| `tabs.js` | tab strip + webview lifecycle (partitions, nav events, error pages); pointer-based drag reorder with pinned-block integrity - pins reorder only inside their own block, unpinned tabs park after it, and move/up/cancel live on `window` so a release outside the strip can't strand a half-drag; closed-tab reopens restore the pin and the original position; an overflowed strip keeps its scroll position across renders, scrolls the newly-active tab into view on activation, and the wheel scrolls it horizontally (the scrollbar is hidden); createTab attaches only the new tab's webview, so opening a tab never breaks the lazy wake |
 | `sidebar.js` | numbered workspace tiles, column wrapping, collapse |
 | `toolbar.js` | address bar, suggestions, find-in-page |
 | `wizard.js` | the email onboarding state machine |
