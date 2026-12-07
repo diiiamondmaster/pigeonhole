@@ -622,6 +622,15 @@ export function render(wsId) {
   if (wsId !== S.getActiveWsId()) return;
   const strip = qs('#tabstrip');
   const l = tabs.get(wsId) || [];
+  // overflow preservation: replaceChildren() resets scrollLeft to 0, so every
+  // favicon/title/loading repaint yanked an overflowed strip back to its far
+  // left - the user's scroll position died on the next render (run 19).
+  // Capture the position (and which tab was active) BEFORE the rebuild: an
+  // unchanged active tab restores the old scroll; a CHANGED active tab
+  // (activation, close-shift, workspace switch-in) scrolls into view instead,
+  // so keyboard cycles and reopens are never invisible.
+  const prevScroll = strip.scrollLeft;
+  const prevActive = strip.querySelector('.tab.active')?.getAttribute('data-tab') || null;
   strip.replaceChildren();
   for (const t of l) {
     const fav = t.loading
@@ -654,6 +663,17 @@ export function render(wsId) {
     class: 'newtab-btn', html: icon('plus', 16), title: 'New tab (Ctrl+T)',
     'aria-label': 'New tab', onclick: () => createTab(wsId, { url: NTP(wsId), active: true })
   }));
+  // see the overflow note above: keep the scroll position, or reveal the
+  // newly-active tab (manual scrollLeft math - scrollIntoView would also
+  // scroll the fixed-layout ancestors)
+  const nowActive = strip.querySelector('.tab.active');
+  if (nowActive && nowActive.getAttribute('data-tab') !== prevActive) {
+    const sr = strip.getBoundingClientRect(), r = nowActive.getBoundingClientRect();
+    if (r.left < sr.left) strip.scrollLeft += r.left - sr.left - 2;
+    else if (r.right > sr.right) strip.scrollLeft += r.right - sr.right + 2;
+  } else {
+    strip.scrollLeft = prevScroll;
+  }
 }
 
 export function openInWorkspace(wsId, url, { focus = true } = {}) {
@@ -833,5 +853,19 @@ function tabMenu(e, wsId, tabId) {
   items.push({ label: 'Close tab', icon: 'close', kbd: 'Ctrl+W', danger: true, action: () => closeTab(wsId, tabId) });
   showMenu(e.clientX, e.clientY, items);
 }
+// the strip's scrollbar is hidden (height: 0) and tabs shrink only to a
+// 52px floor - with more tabs than fit, a mouse user had NO way to reach the
+// overflowed tabs. A vertical wheel over the strip scrolls the tabs
+// horizontally (Edge parity); guests never see this (it lives in the app
+// UI document, and the injected ctrl+wheel zoom script is guest-only).
+function initStripScroll() {
+  const strip = qs('#tabstrip');
+  strip.addEventListener('wheel', (e) => {
+    if (strip.scrollWidth <= strip.clientWidth + 1) return;
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); strip.scrollLeft += e.deltaY; }
+  }, { passive: false });
+}
+
 initTabDrag();
+initStripScroll();
 initIdleSweep();
