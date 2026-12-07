@@ -44,7 +44,7 @@ point of view, two unrelated browsers on the same screen.
 
 | Module | Responsibility |
 | --- | --- |
-| `tabs.js` | tab strip + webview lifecycle (partitions, nav events, error pages); pointer-based drag reorder with pinned-block integrity - pins reorder only inside their own block, unpinned tabs park after it, and move/up/cancel live on `window` so a release outside the strip can't strand a half-drag |
+| `tabs.js` | tab strip + webview lifecycle (partitions, nav events, error pages); pointer-based drag reorder with pinned-block integrity - pins reorder only inside their own block, unpinned tabs park after it, and move/up/cancel live on `window` so a release outside the strip can't strand a half-drag; closed-tab reopens restore the pin and the original position; an overflowed strip keeps its scroll position across renders, scrolls the newly-active tab into view on activation, and the wheel scrolls it horizontally (the scrollbar is hidden) |
 | `sidebar.js` | numbered workspace tiles, column wrapping, collapse |
 | `toolbar.js` | address bar, suggestions, find-in-page |
 | `wizard.js` | the email onboarding state machine |

@@ -92,7 +92,14 @@ adds on top:
   it: pins reorder only among themselves, unpinned tabs can't land inside
   the block, and a stray middle-click never closes a pinned tab. Tabs
   reorder by drag anywhere else. Closed tabs are remembered per workspace
-  (last 10) for instant reopen.
+  (last 10) for instant reopen - a closed pin comes back pinned, in its
+  old spot.
+- **An overflowed strip stays sane.** Tabs shrink before the strip ever
+  scrolls; when it does, the strip keeps your scroll position while pages
+  load in the background instead of snapping back to the start, switching
+  (or reopening) a tab scrolls it into view, and the mouse wheel scrolls
+  the strip horizontally - the scrollbar is hidden, so the wheel is the
+  affordance.
 - **Workspace groups and duplication.** File tiles into named, collapsible
   sidebar groups by drag or right-click; duplicate a workspace to clone its
   tabs, route and group with a fresh identity pre-armed in the wizard -
