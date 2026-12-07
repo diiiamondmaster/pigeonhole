@@ -123,6 +123,14 @@ The 1.3.0 line is feature-complete and promoted to stable as v1.3.0
   restore the pin and the tab's original position, menu moves clamp at
   the boundary, and all reorder paths funnel through one pins-first
   partition.
+- An overflowed tab strip stays sane (beta.4). The strip rebuilds on
+  every render (favicons, titles, loading spinners) and every rebuild
+  reset its scroll position to the far left - with more tabs than fit,
+  the strip kept snapping back while you were reading tabs further
+  right. The scroll position now survives every render, switching (or
+  reopening) a tab scrolls it into view, and the mouse wheel scrolls
+  the strip horizontally (the scrollbar is hidden, so the wheel is the
+  affordance).
 
 ## Later
 

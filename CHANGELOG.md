@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.4.1-beta.4 - 2026-12-07 (beta channel)
+
+**An overflowed tab strip stays sane.** The strip rebuilds on every
+render - favicons, titles and loading spinners all repaint it - and
+every rebuild reset its scroll position to the far left. With more
+tabs than fit, the strip kept snapping back while you were reading
+tabs further right:
+
+- **The scroll position now survives every render.** A plain repaint
+  (a background title update, a favicon landing) restores the exact
+  scroll you had; nothing yanks the strip to its start anymore.
+- **Switching to a tab scrolls it into view.** Ctrl+Tab cycles,
+  closed-tab reopens, close-shifts and workspace switches could all
+  land on an active tab that was scrolled out of sight - the active
+  tab is now always revealed when it changes.
+- **The mouse wheel scrolls the strip.** The scrollbar is hidden by
+  design and tabs shrink only to a 52px floor, so a mouse user had no
+  way to reach the overflowed tabs at all; a vertical wheel notch now
+  scrolls the tabs horizontally (Edge parity). Guests never see this -
+  the handler lives in the app UI document.
+
+Verified against the running app: the wssync suite grew to 45 checks
+(a 30-tab lazy-mounted workspace overflows the strip; scroll survival,
+into-view activation, wheel scrolling and the three source tripwires),
+inside the full gate - sixteen suites, 404 checks, green.
+
 ## 1.4.1-beta.3 - 2026-12-07 (beta channel)
 
 **Closed tabs come back as they were, and the pinned block holds on
