@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.4.1-beta.5 - 2026-12-07 (beta channel)
+
+**Opening a tab no longer breaks the lazy wake.** Hidden workspaces sleep
+to save memory, and waking one rebuilds only the tab you return to - but
+creating a tab defeated that: the very first Ctrl+T in a freshly restored
+workspace spawned EVERY suspended tab's guest renderer at once, a memory
+spike right after the machine had just been un-burdened.
+
+- **The new tab gets its renderer, nothing else does.** Suspended
+  siblings stay asleep until you actually click them; the new tab keeps
+  loading immediately (a background open too - browser parity).
+- Every create path is covered: Ctrl+T / the new-tab button, the quick
+  switcher, the wizard's "open inbox" background button, and guest
+  `_blank` link opens.
+
+Verified against the running app: the wssync suite grew to 51 checks
+(13 model-only records, one guest baseline; active and background
+creates attach exactly one guest each; suspended siblings still wake on
+demand; two source tripwires), inside the full gate - sixteen suites,
+410 checks, green.
+
 ## 1.4.1-beta.4 - 2026-12-07 (beta channel)
 
 **An overflowed tab strip stays sane.** The strip rebuilds on every

@@ -131,6 +131,13 @@ The 1.3.0 line is feature-complete and promoted to stable as v1.3.0
   reopening) a tab scrolls it into view, and the mouse wheel scrolls
   the strip horizontally (the scrollbar is hidden, so the wheel is the
   affordance).
+- Opening a tab keeps the lazy wake intact (beta.5). createTab called a
+  bare ensureWebviews(), which attached EVERY suspended tab of the
+  workspace - the first Ctrl+T (or a guest _blank open) in a freshly
+  restored workspace spawned all of its guest renderers at once, right
+  after the machine had just been un-burdened. The new tab gets its
+  guest and keeps loading (background opens too, browser parity); the
+  suspended ones stay asleep until first opened.
 
 ## Later
 
