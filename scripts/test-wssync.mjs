@@ -490,6 +490,95 @@ async function main() {
   check('SW11e the strip wheel handler is registered at module init (tripwire)',
     tsrc11.includes("strip.addEventListener('wheel'") && tsrc11.includes('initStripScroll();'));
 
+  // ---- SW12. tab create keeps the lazy wake intact ----
+  // (run 20) createTab called a bare ensureWebviews(), which attaches EVERY
+  // suspended tab of the workspace: the first Ctrl+T (or guest _blank open)
+  // in a freshly restored workspace spawned all of its guests at once - the
+  // exact burst the lazy wake exists to prevent. A create must attach only
+  // the NEW tab; suspended siblings stay suspended until first opened.
+  console.log('\n== SW12. createTab attaches only the new tab (lazy wake intact) ==');
+  const wsG = await newWs();
+  await switchTo(wsG); await sleep(400);
+  // re-mount model-only: 13 tab records, every one suspended, then a lazy
+  // wake attaches the ACTIVE tab only (same shape as SW11a).
+  await ev(async ([wsG, P]) => {
+    const Tabs = await import('/js/tabs.js');
+    Tabs.destroyWorkspace(wsG);
+    const fake = [];
+    for (let k = 0; k < 13; k++) {
+      fake.push({ id: 'tl' + k, url: `http://127.0.0.1:${P}/markL${k}`, title: 'lazy tab ' + k, active: k === 0, pinned: false });
+    }
+    Tabs.restoreWorkspace(wsG, fake, { lazy: true });
+    Tabs.switchWorkspace(wsG);          // lazy wake: attaches the ACTIVE tab only
+    return true;
+  }, [wsG, APP_PORT]);
+  await sleep(500);
+  const wakeBase = await ev(async ([wsG]) => {
+    const Tabs = await import('/js/tabs.js');
+    const c = Tabs.containerFor(wsG);
+    const l = Tabs.list(wsG);
+    return { views: c.views.size, suspended: l.filter(t => t.suspended).length, total: l.length };
+  }, [wsG]);
+  check('SW12a the lazy wake really attached only the active tab (13 records, 1 guest)',
+    wakeBase.views === 1 && wakeBase.suspended === 12 && wakeBase.total === 13, JSON.stringify(wakeBase));
+
+  // SW12b the FIRST createTab in that workspace must attach exactly ONE new
+  // guest (the new tab), not the twelve suspended siblings
+  await ev(async ([wsG, P]) => {
+    const Tabs = await import('/js/tabs.js');
+    Tabs.createTab(wsG, { url: `http://127.0.0.1:${P}/markNew`, active: true });
+    return true;
+  }, [wsG, APP_PORT]);
+  await sleep(300);
+  const afterNew = await ev(async ([wsG]) => {
+    const Tabs = await import('/js/tabs.js');
+    const c = Tabs.containerFor(wsG);
+    const l = Tabs.list(wsG);
+    return { views: c.views.size, suspended: l.filter(t => t.suspended).length, total: l.length,
+      newActive: l.find(t => t.url.includes('markNew'))?.active === true };
+  }, [wsG]);
+  check('SW12b createTab(active) attaches exactly one guest - suspended siblings stay suspended',
+    afterNew.views === 2 && afterNew.suspended === 12 && afterNew.total === 14 && afterNew.newActive,
+    JSON.stringify(afterNew));
+
+  // SW12c a BACKGROUND open (active:false - the wizard inbox / _blank path)
+  // also attaches only its own guest and starts loading it
+  await ev(async ([wsG, P]) => {
+    const Tabs = await import('/js/tabs.js');
+    Tabs.createTab(wsG, { url: `http://127.0.0.1:${P}/markBg`, active: false });
+    return true;
+  }, [wsG, APP_PORT]);
+  await sleep(300);
+  const afterBg = await ev(async ([wsG]) => {
+    const Tabs = await import('/js/tabs.js');
+    const c = Tabs.containerFor(wsG);
+    const l = Tabs.list(wsG);
+    const bg = l.find(t => t.url.includes('markBg'));
+    return { views: c.views.size, suspended: l.filter(t => t.suspended).length,
+      bgAttached: !!c.views.get(bg?.id), bgSuspended: bg?.suspended, bgActive: !!bg?.active };
+  }, [wsG]);
+  check('SW12c a background open attaches its own guest, keeps the siblings suspended, steals no focus',
+    afterBg.views === 3 && afterBg.suspended === 12 && afterBg.bgAttached && afterBg.bgSuspended === false && !afterBg.bgActive,
+    JSON.stringify(afterBg));
+
+  // SW12d suspended siblings still wake on demand after all that
+  const wakeId12 = (await tabIds(wsG)).find(id => id.startsWith('tl') && id !== 'tl0');
+  await ev(async ([wsG, id]) => { const Tabs = await import('/js/tabs.js'); Tabs.activateTab(wsG, id); return true; }, [wsG, wakeId12]);
+  await sleep(200);
+  const afterWake = await ev(async ([wsG, id]) => {
+    const Tabs = await import('/js/tabs.js');
+    const c = Tabs.containerFor(wsG);
+    return { views: c.views.size, woken: !!c.views.get(id) && !Tabs.list(wsG).find(t => t.id === id).suspended };
+  }, [wsG, wakeId12]);
+  check('SW12d a suspended sibling still wakes on demand (activateTab rebuilds it)',
+    afterWake.views === 4 && afterWake.woken, JSON.stringify(afterWake));
+
+  const tsrc12 = fs.readFileSync(path.join(ROOT, 'app/js/tabs.js'), 'utf8');
+  check('SW12e createTab no longer calls a bare ensureWebviews (tripwire)',
+    !tsrc12.includes('ensureWebviews(wsId);'));
+  check('SW12e createTab attaches its own guest only (tripwire)',
+    tsrc12.includes('if (!c.views.has(t.id)) { c.views.set(t.id, buildWebview(wsId, t)); t.suspended = false; }'));
+
   console.log('\n== SW8. source tripwires ==');
   const src = fs.readFileSync(path.join(ROOT, 'app/js/tabs.js'), 'utf8');
   check('SW8a render() guards on the ACTIVE workspace (the strip is global)', src.includes('if (wsId !== S.getActiveWsId()) return;'));
