@@ -320,6 +320,98 @@ async function main() {
   check('SW9e finish() enforces the pins-first order (stable partition safety net)',
     tsrc.includes('l.length = 0; l.push(...pins, ...rest);'));
 
+  // ---- SW10. closed-tab reopen + menu move: the remaining pins-first paths ----
+  // (run 18) the closed-tab stack stored `pinned` and never read it - a closed
+  // PIN came back as a plain unpinned tab at the strip's end (pin loss through
+  // a plain Ctrl+Shift+T), and the context menu's Move left/right could walk
+  // a pin across the block boundary - the same invariant the run-17 drag
+  // fixes protect. reopenClosed now restores pinned + position; moveTab
+  // clamps at the group edge and heals the stored order on the way out.
+  console.log('\n== SW10. closed-tab reopen + menu-move integrity ==');
+  const wsE = await newWs();
+  await switchTo(wsE); await sleep(400);
+  await ev(async ([wsE, P]) => {
+    const Tabs = await import('/js/tabs.js');
+    Tabs.createTab(wsE, { url: `http://127.0.0.1:${P}/markA`, active: false, render: false });
+    Tabs.createTab(wsE, { url: `http://127.0.0.1:${P}/markB`, active: false, render: false });
+    Tabs.createTab(wsE, { url: `http://127.0.0.1:${P}/markC`, active: false, render: false });
+    const markA = Tabs.list(wsE).find(t => t.url.includes('markA'));
+    Tabs.togglePin(wsE, markA.id);
+    return true;
+  }, [wsE, APP_PORT]);
+  await sleep(150);
+  const m10 = await tabIds(wsE);
+  const pinA10 = await ev(async ([wsE]) => {
+    const Tabs = await import('/js/tabs.js');
+    return Tabs.list(wsE).find(t => t.pinned);
+  }, [wsE]);
+  // SW10a close the PIN, Ctrl+Shift+T brings it back pinned INSIDE the block
+  await ev(async ([wsE, id]) => { const Tabs = await import('/js/tabs.js'); Tabs.closeTab(wsE, id); return true; }, [wsE, pinA10.id]);
+  await sleep(120);
+  await ev(async ([wsE]) => { const Tabs = await import('/js/tabs.js'); Tabs.undoClose(wsE); return true; }, [wsE]);
+  await sleep(150);
+  const m10a = await tabIds(wsE), s10a = await stripIds();
+  const reopenModel = await ev(async ([wsE]) => {
+    const Tabs = await import('/js/tabs.js');
+    return Tabs.list(wsE).map(t => ({ url: t.url, pinned: !!t.pinned }));
+  }, [wsE]);
+  check('SW10a a closed PIN reopens PINNED inside the block, untouched tabs keep their positions',
+    reopenModel.length === m10.length && reopenModel[0].pinned && reopenModel[0].url.includes('markA') &&
+    m10a[1] === m10[1] && m10a[2] === m10[2] && m10a[3] === m10[3] &&
+    JSON.stringify(m10a) === JSON.stringify(s10a),
+    JSON.stringify({ before: m10, after: m10a, strip: s10a, model: reopenModel }));
+
+  // SW10b an unpinned closed tab reopens at its ORIGINAL index, unpinned
+  const markB10 = await ev(async ([wsE]) => {
+    const Tabs = await import('/js/tabs.js');
+    return Tabs.list(wsE).find(t => t.url.includes('markB'));
+  }, [wsE]);
+  await ev(async ([wsE, id]) => { const Tabs = await import('/js/tabs.js'); Tabs.closeTab(wsE, id); return true; }, [wsE, markB10.id]);
+  await sleep(120);
+  await ev(async ([wsE]) => { const Tabs = await import('/js/tabs.js'); Tabs.undoClose(wsE); return true; }, [wsE]);
+  await sleep(150);
+  const m10b = await ev(async ([wsE]) => {
+    const Tabs = await import('/js/tabs.js');
+    return Tabs.list(wsE).map(t => ({ url: t.url, pinned: !!t.pinned }));
+  }, [wsE]);
+  check('SW10b an unpinned closed tab reopens at its original index, unpinned',
+    m10b.length === 4 && m10b[2].url.includes('markB') && !m10b[2].pinned && m10b[0].pinned,
+    JSON.stringify(m10b));
+
+  // SW10c the context menu's Move left/right CLAMPS at the group boundary
+  const before10c = await tabIds(wsE);
+  await ev(async ([wsE]) => {
+    const Tabs = await import('/js/tabs.js');
+    const l = Tabs.list(wsE);
+    Tabs.moveTab(wsE, l.find(t => t.pinned).id, 1);      // pin -> onto an unpinned neighbour: no-op
+    Tabs.moveTab(wsE, l.find(t => !t.pinned).id, -1);    // unpinned -> onto the pin: no-op
+    return true;
+  }, [wsE]);
+  const afterClamp = await tabIds(wsE);
+  check('SW10c a menu move never crosses the pinned-block boundary (both directions clamp)',
+    JSON.stringify(before10c) === JSON.stringify(afterClamp), JSON.stringify({ before: before10c, after: afterClamp }));
+  await ev(async ([wsE]) => {
+    const Tabs = await import('/js/tabs.js');
+    Tabs.moveTab(wsE, Tabs.list(wsE).filter(t => !t.pinned)[0].id, 1);   // legal swap inside the group
+    return true;
+  }, [wsE]);
+  const m10c = await ev(async ([wsE]) => {
+    const Tabs = await import('/js/tabs.js');
+    return Tabs.list(wsE).map(t => ({ url: t.url, pinned: !!t.pinned }));
+  }, [wsE]);
+  check('SW10c a legal move INSIDE the unpinned group still swaps (pin block untouched)',
+    m10c[1].url.includes('markB') && m10c[2].url.includes('newtab') && m10c[0].pinned,
+    JSON.stringify(m10c));
+
+  const tsrc10 = fs.readFileSync(path.join(ROOT, 'app/js/tabs.js'), 'utf8');
+  check('SW10d undoClose and the menu Reopen entries share the reopenClosed path',
+    tsrc10.includes('function reopenClosed(wsId, item)') && tsrc10.includes('return reopenClosed(wsId, item);') &&
+    tsrc10.includes('action: () => reopenClosed(wsId, c)'));
+  check('SW10d every reorder path funnels through partitionPinned (finish + moveTab + reopen)',
+    (tsrc10.match(/partitionPinned\(l\);/g) || []).length === 3 && tsrc10.includes('function partitionPinned(l)'));
+  check('SW10d moveTab clamps at the group boundary (both sides coerced - makeTab tabs carry no pinned field)',
+    tsrc10.includes('if (!!t.pinned !== !!l[j].pinned) return;'));
+
   console.log('\n== SW8. source tripwires ==');
   const src = fs.readFileSync(path.join(ROOT, 'app/js/tabs.js'), 'utf8');
   check('SW8a render() guards on the ACTIVE workspace (the strip is global)', src.includes('if (wsId !== S.getActiveWsId()) return;'));
