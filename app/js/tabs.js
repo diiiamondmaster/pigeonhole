@@ -398,7 +398,14 @@ export function createTab(wsId, { url = NTP(wsId), active = true, render: doRend
   const l = tabs.get(wsId) || tabs.set(wsId, []).get(wsId);
   if (active) l.forEach(x => x.active = false);
   l.push(t);
-  ensureWebviews(wsId);
+  // attach ONLY the new tab: a bare ensureWebviews() here attached EVERY
+  // suspended tab of the workspace - the first Ctrl+T (or guest _blank open)
+  // in a freshly restored workspace spawned all of its guests at once, the
+  // exact burst the lazy wake exists to prevent. The new tab still gets its
+  // guest immediately (a background open keeps loading - Chrome parity);
+  // suspended siblings stay suspended and rebuild on demand (activateTab).
+  const c = containers.get(wsId);
+  if (!c.views.has(t.id)) { c.views.set(t.id, buildWebview(wsId, t)); t.suspended = false; }
   if (active) {
     activateTab(wsId, t.id, { render: false });
   } else syncViewVisibility(wsId);
