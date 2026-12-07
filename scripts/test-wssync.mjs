@@ -412,6 +412,84 @@ async function main() {
   check('SW10d moveTab clamps at the group boundary (both sides coerced - makeTab tabs carry no pinned field)',
     tsrc10.includes('if (!!t.pinned !== !!l[j].pinned) return;'));
 
+  // ---- SW11. strip overflow: scroll preservation + active-into-view + wheel ----
+  // (run 19) the strip rebuilds from scratch on every render (favicon/title/
+  // loading events fire constantly) and replaceChildren() resets scrollLeft
+  // to 0 - an overflowed strip kept snapping back to its far left while the
+  // user was reading tabs further right. Activation paths (Ctrl+Tab, reopen,
+  // close-shift) never scrolled the newly-active tab into view either, and
+  // the hidden scrollbar left mouse users no way to reach the overflow.
+  console.log('\n== SW11. strip overflow: scroll position survives renders ==');
+  const wsF = await newWs();
+  await switchTo(wsF); await sleep(400);
+  // overflow the strip WITHOUT spawning a guest per tab: destroy the container
+  // and re-mount from 30 model-only records via restoreWorkspace(lazy) - every
+  // tab is suspended (no webview), the lazy wake attaches just the active one.
+  // 30 tabs shrink to their 52px floor => ~600px of scroll range, so every
+  // assertion below has real margin.
+  await ev(async ([wsF, P]) => {
+    const Tabs = await import('/js/tabs.js');
+    Tabs.destroyWorkspace(wsF);
+    const fake = [];
+    for (let k = 0; k < 30; k++) {
+      fake.push({ id: 'tw' + k, url: `http://127.0.0.1:${P}/markO${k}`, title: 'overflow tab ' + k, active: k === 0, pinned: false });
+    }
+    Tabs.restoreWorkspace(wsF, fake, { lazy: true });
+    Tabs.switchWorkspace(wsF);          // lazy wake: attaches the ACTIVE tab only
+    return true;
+  }, [wsF, APP_PORT]);
+  await sleep(600);
+  const overflowInfo = await ev(() => {
+    const s = document.getElementById('tabstrip');
+    return { tabs: s.querySelectorAll('.tab').length, sw: s.scrollWidth, cw: s.clientWidth, overflowed: s.scrollWidth > s.clientWidth + 1 };
+  });
+  check('SW11a the strip really overflows (tabs shrunk to the 52px floor)',
+    overflowInfo.overflowed && overflowInfo.tabs === 30, JSON.stringify(overflowInfo));
+
+  // SW11b a plain re-render must not reset the scroll position
+  const sc0 = await ev(() => {
+    const s = document.getElementById('tabstrip');
+    s.scrollLeft = s.scrollWidth;          // slam to the far right
+    return s.scrollLeft;
+  });
+  await ev(async ([wsF]) => { const Tabs = await import('/js/tabs.js'); Tabs.render(wsF); return true; }, [wsF]);
+  await sleep(120);
+  const sc1 = await ev(() => document.getElementById('tabstrip').scrollLeft);
+  check('SW11b the scroll position survives a plain re-render (no snap back to 0)',
+    overflowInfo.overflowed && sc0 > 0 && Math.abs(sc1 - sc0) <= 2, JSON.stringify({ before: sc0, after: sc1 }));
+
+  // SW11c activating an OFF-SCREEN tab scrolls it into view
+  await ev(() => { document.getElementById('tabstrip').scrollLeft = 0; return true; });
+  const lastId11 = (await tabIds(wsF)).slice(-1)[0];
+  await ev(async ([wsF, id]) => { const Tabs = await import('/js/tabs.js'); Tabs.activateTab(wsF, id); return true; }, [wsF, lastId11]);
+  await sleep(120);
+  const vis = await ev(() => {
+    const s = document.getElementById('tabstrip');
+    const el = s.querySelector('.tab.active') || [...s.querySelectorAll('.tab')].pop();
+    const r = el.getBoundingClientRect(), sr = s.getBoundingClientRect();
+    return { left: r.left, right: r.right, sLeft: sr.left, sRight: sr.right, scrollLeft: s.scrollLeft };
+  });
+  check('SW11c activating the last (off-screen) tab scrolls it into view',
+    vis.right <= vis.sRight + 3 && vis.left >= vis.sLeft - 3, JSON.stringify(vis));
+
+  // SW11d a vertical wheel over the strip scrolls the tabs horizontally
+  const wl0 = await ev(() => document.getElementById('tabstrip').scrollLeft);
+  const wl1 = await ev(() => {
+    const s = document.getElementById('tabstrip');
+    s.dispatchEvent(new WheelEvent('wheel', { deltaY: -240, deltaX: 0, cancelable: true, bubbles: true }));
+    return s.scrollLeft;
+  });
+  check('SW11d a wheel notch over the strip scrolls the tabs horizontally',
+    wl1 < wl0 - 100, JSON.stringify({ before: wl0, after: wl1 }));
+
+  const tsrc11 = fs.readFileSync(path.join(ROOT, 'app/js/tabs.js'), 'utf8');
+  check('SW11e render() preserves the scroll position across the rebuild (tripwire)',
+    tsrc11.includes('const prevScroll = strip.scrollLeft;') && tsrc11.includes('strip.scrollLeft = prevScroll;'));
+  check('SW11e activation scrolls the newly-active tab into view (tripwire)',
+    tsrc11.includes("if (r.right > sr.right) strip.scrollLeft += r.right - sr.right + 2;"));
+  check('SW11e the strip wheel handler is registered at module init (tripwire)',
+    tsrc11.includes("strip.addEventListener('wheel'") && tsrc11.includes('initStripScroll();'));
+
   console.log('\n== SW8. source tripwires ==');
   const src = fs.readFileSync(path.join(ROOT, 'app/js/tabs.js'), 'utf8');
   check('SW8a render() guards on the ACTIVE workspace (the strip is global)', src.includes('if (wsId !== S.getActiveWsId()) return;'));
