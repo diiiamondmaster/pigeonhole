@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.4.1-beta.3 - 2026-12-07 (beta channel)
+
+**Closed tabs come back as they were, and the pinned block holds on
+every reorder path.** Run 17 fixed the drag engine; the two remaining
+reorder paths that could still break the pinned-tabs layout get the
+same treatment:
+
+- **Reopening a closed pinned tab lost the pin.** The recently-closed
+  stack stored `pinned` on every entry and never read it: Ctrl+Shift+T
+  (and the tab menu's Reopen entries) brought a closed pin back as a
+  plain unpinned tab at the strip's end. Reopens now restore the pin
+  AND the tab's original position - the untouched tabs keep theirs.
+- **The context menu's Move left/right could walk a tab across the
+  pinned-block boundary** - a pin into the unpinned tabs, an unpinned
+  tab into the pin block - the same layout break the drag fixes
+  protected. Moves now clamp at the boundary, and every reorder path
+  (drag finish, menu move, reopen) funnels through one shared
+  pins-first partition that heals the stored order.
+- A legal move inside the unpinned group still swaps, of course.
+
+Gate coverage moved with the behavior: the wssync suite grew to 38
+checks (live reopen + move checks against the running app), gate now
+sixteen suites / 397 checks, green.
+
 ## 1.4.1-beta.2 - 2026-12-06 (beta channel)
 
 **The tab strip drag engine got a correctness pass.** Two real bugs from

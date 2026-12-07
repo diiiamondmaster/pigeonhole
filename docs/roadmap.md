@@ -116,6 +116,13 @@ The 1.3.0 line is feature-complete and promoted to stable as v1.3.0
   reorder only among themselves, unpinned tabs park after the last pin,
   middle-click no longer closes a pinned tab, and a release outside the
   strip ends the drag cleanly (move/release listeners on window).
+- Closed-tab reopen and menu moves respect the pinned block (beta.3).
+  Reopening a closed pin used to lose the pin - the recently-closed
+  stack stored it and never read it - and the context menu's Move
+  left/right could walk tabs across the block boundary. Reopens now
+  restore the pin and the tab's original position, menu moves clamp at
+  the boundary, and all reorder paths funnel through one pins-first
+  partition.
 
 ## Later
 
