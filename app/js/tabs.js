@@ -121,24 +121,50 @@ function initIdleSweep() {
 
 // closed-tab stack (beta.7): Ctrl+Shift+T and the tab menu's "recently
 // closed" list draw from here. Internal pages are not worth reopening.
-const closedStacks = new Map();   // wsId -> [{url,title,favicon,pinned}]
+const closedStacks = new Map();   // wsId -> [{url,title,favicon,pinned,index}]
 const CLOSED_CAP = 10;
-function rememberClosed(wsId, t) {
+function rememberClosed(wsId, t, index) {
   if (!t || !/^https?:/i.test(t.url || '')) return;
   const st = closedStacks.get(wsId) || closedStacks.set(wsId, []).get(wsId);
-  st.unshift({ url: t.url, title: t.title || '', favicon: t.favicon || null, pinned: !!t.pinned });
+  st.unshift({ url: t.url, title: t.title || '', favicon: t.favicon || null, pinned: !!t.pinned, index });
   if (st.length > CLOSED_CAP) st.length = CLOSED_CAP;
 }
 export function closedList(wsId) { return (closedStacks.get(wsId) || []).slice(0, CLOSED_CAP); }
+
+// stable pins-first partition - the strip keeps pinned tabs in their own
+// block at the left; every reorder path funnels through this so the stored
+// order never scatters pins across a restart. Stable: each group keeps its
+// relative order, so a re-opened tab lands among its own kind exactly where
+// it was.
+function partitionPinned(l) {
+  const pins = l.filter(x => x.pinned), rest = l.filter(x => !x.pinned);
+  l.length = 0; l.push(...pins, ...rest);
+}
+
+// one shared reopen path for Ctrl+Shift+T AND the tab menu's "Reopen:"
+// entries: restore what the closed tab actually carried. It used to reopen
+// everything as a plain unpinned tab at the strip's end - the stack even
+// stored `pinned` and never read it, so a closed PIN came back unpinned and
+// parked among the unpinned tabs (pin loss through a plain undo).
+function reopenClosed(wsId, item) {
+  const t = createTab(wsId, { url: item.url, active: true });
+  t.title = item.title || '';
+  t.favicon = item.favicon || null;
+  t.pinned = !!item.pinned;
+  const l = tabs.get(wsId) || [];
+  l.splice(l.indexOf(t), 1);
+  const at = Math.max(0, Math.min(Number.isInteger(item.index) ? item.index : l.length, l.length));
+  l.splice(at, 0, t);
+  partitionPinned(l);
+  render(wsId);
+  persist(wsId);
+  return t;
+}
 export function undoClose(wsId) {
   const st = closedStacks.get(wsId) || [];
   const item = st.shift();
   if (!item) return null;
-  const t = createTab(wsId, { url: item.url, active: true });
-  t.title = item.title || '';
-  t.favicon = item.favicon || null;
-  render(wsId);
-  return t;
+  return reopenClosed(wsId, item);
 }
 
 // ---------- containers ----------
@@ -386,7 +412,7 @@ export function closeTab(wsId, tabId) {
   const i = l.findIndex(t => t.id === tabId);
   if (i === -1) return;
   const [closed] = l.splice(i, 1);
-  rememberClosed(wsId, closed);
+  rememberClosed(wsId, closed, i);
   const c = containers.get(wsId);
   const wv = c?.views.get(tabId);
   if (wv) { try { wv.remove(); } catch { } c.views.delete(tabId); }
@@ -722,10 +748,9 @@ function initTabDrag() {
       const l = tabs.get(wsId) || [];
       l.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
       // pinned-block invariant safety net: whatever the DOM showed mid-drag,
-      // the stored order keeps pins first (stable partition preserves each
-      // group's relative order) so restoreWorkspace never scatters pins
-      const pins = l.filter(x => x.pinned), rest = l.filter(x => !x.pinned);
-      l.length = 0; l.push(...pins, ...rest);
+      // the stored order keeps pins first (the stable partition preserves
+      // each group's relative order) so restoreWorkspace never scatters pins
+      partitionPinned(l);
       persist(wsId);
       render(wsId);
       // the click that follows a drag would re-activate the dragged tab - swallow it once
@@ -763,8 +788,20 @@ export function moveTab(wsId, tabId, dir) {
   const i = l.findIndex(t => t.id === tabId);
   const j = i + dir;
   if (i === -1 || j < 0 || j >= l.length) return;
-  const [t] = l.splice(i, 1);
+  const t = l[i];
+  // group-boundary clamp - the context menu is the keyboard-free reorder
+  // path and upholds the SAME invariant the drag enforces (run 17): a pin
+  // never crosses into the unpinned block, an unpinned tab never jumps into
+  // the pinned block (stepping onto a differently-flagged neighbour means
+  // the move would break the boundary, so it is a no-op instead). BOTH
+  // sides coerce: makeTab tabs carry no pinned field at all (undefined),
+  // and a raw t.pinned !== l[j].pinned would treat every legal unpinned
+  // move as a boundary crossing
+  if (!!t.pinned !== !!l[j].pinned) return;
+  l.splice(i, 1);
   l.splice(j, 0, t);
+  // heal any pre-existing order breakage on the way out
+  partitionPinned(l);
   render(wsId);
   persist(wsId);
 }
@@ -789,7 +826,7 @@ function tabMenu(e, wsId, tabId) {
       icon: 'clock', kbd: 'Ctrl+Shift+T', action: () => undoClose(wsId)
     });
     for (const c of closed.slice(1, 4)) {
-      items.push({ label: `Reopen: ${(c.title || c.url).slice(0, 40)}`, icon: 'history', action: () => createTab(wsId, { url: c.url, active: true }) });
+      items.push({ label: `Reopen: ${(c.title || c.url).slice(0, 40)}`, icon: 'history', action: () => reopenClosed(wsId, c) });
     }
   }
   items.push({ sep: true });
