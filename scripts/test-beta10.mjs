@@ -108,7 +108,7 @@ async function guestText(needle) {
 async function main() {
   fakes = await startPoolFakes();
   await new Promise(r => staticSrv.listen(APP_PORT, '127.0.0.1', r()));
-  fs.rmSync(CFG, { recursive: true, force: true });
+  fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   APP = await bootApp();
   console.log('[suite] app up');
 
@@ -270,7 +270,7 @@ async function main() {
     await window.pigeonhole.lan.setup(pass, 'Device A');
     await window.pigeonhole.lan.setPort(port);
   }, [PORT_A, PASS]);
-  fs.rmSync('/tmp/b10b-cfg', { recursive: true, force: true });
+  fs.rmSync('/tmp/b10b-cfg', { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   const peer = spawn(path.join(ROOT, 'node_modules/electron/dist/electron'),
     [path.join(ROOT, 'main', 'dev-lansync-peer.js'), '--peer-script=' + JSON.stringify([
       { at: 200, do: 'setup', pass: PASS, name: 'Device B', port: 47962 },

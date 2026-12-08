@@ -58,7 +58,7 @@ async function guestText(browser, needle, urlPart = '') {
 async function main() {
   const fakes = await startPoolFakes();
   await new Promise(r => staticSrv.listen(APP_PORT, '127.0.0.1', () => r()));
-  fs.rmSync(CFG, { recursive: true, force: true });
+  fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 
   const env = {
     ...process.env,

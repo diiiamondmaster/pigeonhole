@@ -51,7 +51,7 @@ const srv = http.createServer((req, res) => {
 const killer = net.createServer(sock => { try { sock.destroy(); } catch { } });
 
 async function bootApp(env) {
-  fs.rmSync(CFG, { recursive: true, force: true });
+  fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   const elec = spawn(path.join(ROOT, 'node_modules/electron/dist/electron'),
     [ROOT, '--serve-dev', `--remote-debugging-port=${CDP_PORT}`, '--no-sandbox', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage'],
     { env, stdio: ['ignore', 'ignore', 'ignore'] });

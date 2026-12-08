@@ -74,7 +74,7 @@ const staticSrv = (dir) => http.createServer((req, res) => {
 });
 
 async function bootApp() {
-  fs.rmSync(CFG, { recursive: true, force: true });
+  fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   const env = {
     ...process.env,
     PH_E2E: '1', PH_POOL_OFF: '1', PH_APP_URL: `${APP_URL}/index.html`,

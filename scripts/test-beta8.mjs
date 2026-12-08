@@ -70,7 +70,7 @@ const mockSrv = http.createServer((req, res) => {
 });
 
 async function bootApp() {
-  fs.rmSync(CFG_A, { recursive: true, force: true });
+  fs.rmSync(CFG_A, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   const env = {
     ...process.env,
     PH_E2E: '1', PH_POOL_OFF: '1', PH_APP_URL: `http://127.0.0.1:${APP_PORT}/index.html`,
@@ -98,7 +98,7 @@ async function bootApp() {
 }
 
 function bootPeer(peerScript) {
-  fs.rmSync(CFG_B, { recursive: true, force: true });
+  fs.rmSync(CFG_B, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   const env = { ...process.env, PH_E2E: '1', PH_POOL_OFF: '1', XDG_CONFIG_HOME: CFG_B, DISPLAY: ':96', ELECTRON_ENABLE_LOGGING: '1' };
   const out = fs.openSync(CFG_B + '-peer.log', 'w');
   const elec = spawn(path.join(ROOT, 'node_modules/electron/dist/electron'), [path.join(ROOT, 'main', 'dev-lansync-peer.js'), `--peer-script=${JSON.stringify(peerScript)}`, '--no-sandbox'], { env, stdio: ['ignore', out, out] });

@@ -69,7 +69,7 @@ const site = http.createServer((req, res) => {
 });
 
 async function bootApp() {
-  fs.rmSync(CFG, { recursive: true, force: true });
+  fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   const env = {
     ...process.env,
     PH_E2E: '1', PH_POOL_OFF: '1', PH_APP_URL: `http://127.0.0.1:${APP_PORT}/index.html`,
@@ -96,7 +96,7 @@ async function bootApp() {
 async function main() {
   await new Promise(r => srv.listen(APP_PORT, '127.0.0.1', r));
   await new Promise(r => site.listen(SITE_PORT, '127.0.0.1', r));
-  fs.rmSync(SYNC_DIR, { recursive: true, force: true });
+  fs.rmSync(SYNC_DIR, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   fs.mkdirSync(SYNC_DIR, { recursive: true });
   const { browser, page, elec } = await bootApp();
   const ev = (fn, ...args) => page.evaluate(fn, ...args);

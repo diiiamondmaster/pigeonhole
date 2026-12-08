@@ -30,7 +30,7 @@ const staticSrv = http.createServer((req, res) => {
 });
 
 await new Promise(r => staticSrv.listen(APP_PORT, '127.0.0.1', r));
-fs.rmSync(CFG, { recursive: true, force: true });
+fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 
 const env = {
   ...process.env,
@@ -65,7 +65,7 @@ await ev(async ([port, pass]) => {
 console.log('[A] sync set up, waiting for beacons from Device B...');
 
 // Device B: the exact peer the suite spawns
-fs.rmSync('/tmp/s1b-cfg', { recursive: true, force: true });
+fs.rmSync('/tmp/s1b-cfg', { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 const peer = spawn(path.join(ROOT, 'node_modules/electron/dist/electron'),
   [path.join(ROOT, 'main', 'dev-lansync-peer.js'), '--peer-script=' + JSON.stringify([
     { at: 200, do: 'setup', pass: PASS, name: 'Device B', port: 47962 },
