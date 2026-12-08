@@ -4,6 +4,13 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 const invoke = (channel, ...args) => ipcRenderer.invoke(channel, ...args);
 
+// Events arriving before the chrome subscribes must not be lost: collect at
+// the earliest point (context creation, before page scripts run) and drain
+// into the first subscriber inside onEvent().
+const phEarly = [];
+let phEarlyOn = true;
+ipcRenderer.on('ph-event', (_e, data) => { if (phEarlyOn) phEarly.push(data); });
+
 contextBridge.exposeInMainWorld('pigeonhole', {
   state: () => invoke('ph:state'),
   workspaces: {
@@ -110,6 +117,8 @@ contextBridge.exposeInMainWorld('pigeonhole', {
     kit: () => invoke('ph:fonts-kit')
   },
   onEvent: (cb) => {
+    phEarlyOn = false;
+    for (const d of phEarly.splice(0)) { try { cb(d); } catch { } }
     ipcRenderer.on('ph-event', (_e, data) => { try { cb(data); } catch { } });
   },
   dev: { ready: () => invoke('ph:dev-ready') }

@@ -75,17 +75,31 @@ process.on('unhandledRejection', (e) => { logMainError('unhandledRejection', e);
 // renderer as ph-events (update-available / progress / ready / error).
 // getChannel: the renderer owns the "beta updates" toggle; the store owns
 // the persisted value; the updater asks here at every check.
-const updater = createUpdater((type, payload) => {
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ph-event', { type, payload });
-}, {
+// Early ph-events can fire before the chrome window exists (the updater's
+// first check races window creation and can win on a fast disk/network) -
+// buffer them and replay once the chrome finished loading, so no update
+// toast is ever silently dropped.
+const phEventBacklog = [];
+let chromeLoaded = false;
+function emitPhEvent(type, payload) {
+  if (mainWindow && !mainWindow.isDestroyed() && chromeLoaded) {
+    mainWindow.webContents.send('ph-event', { type, payload });
+  } else {
+    phEventBacklog.push({ type, payload });
+  }
+}
+function flushPhEventBacklog() {
+  chromeLoaded = true;
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  while (phEventBacklog.length) mainWindow.webContents.send('ph-event', phEventBacklog.shift());
+}
+const updater = createUpdater((type, payload) => emitPhEvent(type, payload), {
   beforeExit: () => store.flushNow(),
   getChannel: () => (store.getSettings().betaUpdates ? 'beta' : 'stable')
 });
 
 // extension engine -> renderer events (blocked-ad counter updates)
-extensions.setEmitter((type, payload) => {
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ph-event', { type, payload });
-});
+extensions.setEmitter((type, payload) => emitPhEvent(type, payload));
 
 // ---- single instance ----
 // E2E hatch: the beta.9 suite runs TWO full GUI instances side by side
@@ -348,6 +362,11 @@ function createWindow() {
   // over http and point the chrome at it. The packaged app always uses loadFile.
   if (process.env.PH_APP_URL) mainWindow.loadURL(process.env.PH_APP_URL);
   else mainWindow.loadFile(path.join(__dirname, '..', 'app', 'index.html'));
+
+  // replay ph-events that fired before the chrome existed (see emitPhEvent);
+  // the preload listener is installed before page scripts run, so a replay
+  // after did-finish-load is always received
+  mainWindow.webContents.on('did-finish-load', flushPhEventBacklog);
 
   mainWindow.on('ready-to-show', () => mainWindow.show());
   mainWindow.on('closed', () => { mainWindow = null; });
