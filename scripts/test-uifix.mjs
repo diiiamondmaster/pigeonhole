@@ -54,7 +54,7 @@ const srv = http.createServer((req, res) => {
 });
 
 async function bootApp() {
-  fs.rmSync(CFG, { recursive: true, force: true });
+  fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   const env = {
     ...process.env,
     PH_E2E: '1', PH_POOL_OFF: '1', PH_APP_URL: `http://127.0.0.1:${APP_PORT}/index.html`,
@@ -193,7 +193,7 @@ async function main() {
   check('U7d runAction routes hard-reload with { hard: true }', src.chromeKey.includes("Tabs.reload(wsId, { hard: true })"));
   check('U7e toolbar click feeds feedback + hard path', src.toolbar.includes('spin') && src.toolbar.includes('{ hard: !!e.shiftKey }'));
   check('U7f Tabs.reload signature takes { hard }', src.tabs.includes('reload(wsId, { hard = false } = {})'));
-  check('U7g reload() attaches lazily-suspended webviews', src.tabs.includes('ensureWebviews(wsId); wv = webviewOf(wsId, t);'));
+  check('U7g reload() attaches lazily-suspended webviews', src.tabs.includes('ensureWebviews(wsId, { activeOnly: true }); wv = webviewOf(wsId, t);'));
   // U8: every net.request response handler listens for stream errors
   for (const f of ['main/proxypool.js', 'main/updater.js', 'main/ipc.js']) {
     const t = fs.readFileSync(path.join(ROOT, f), 'utf8');

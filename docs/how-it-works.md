@@ -36,7 +36,11 @@ point of view, two unrelated browsers on the same screen.
   when you switch back to it. A long session of opening workspaces and tabs
   used to keep every guest renderer process alive for the whole day, which
   steadily slowed the machine down; now the resident cost is bounded by what
-  you are actually looking at.
+  you are actually looking at. Creating a tab keeps the same rule: the new
+  tab gets its renderer immediately (a background open starts loading too),
+  and the suspended ones stay asleep until you open them - the first
+  Ctrl+T in a freshly restored workspace no longer spawns every guest at
+  once.
 
 ## The chrome renderer
 
@@ -44,7 +48,7 @@ point of view, two unrelated browsers on the same screen.
 
 | Module | Responsibility |
 | --- | --- |
-| `tabs.js` | tab strip + webview lifecycle (partitions, nav events, error pages) |
+| `tabs.js` | tab strip + webview lifecycle (partitions, nav events, error pages); pointer-based drag reorder with pinned-block integrity - pins reorder only inside their own block, unpinned tabs park after it, and move/up/cancel live on `window` so a release outside the strip can't strand a half-drag; closed-tab reopens restore the pin and the original position; an overflowed strip keeps its scroll position across renders, scrolls the newly-active tab into view on activation, and the wheel scrolls it horizontally (the scrollbar is hidden); createTab attaches only the new tab's webview, so opening a tab never breaks the lazy wake |
 | `sidebar.js` | numbered workspace tiles, column wrapping, collapse |
 | `toolbar.js` | address bar, suggestions, find-in-page |
 | `wizard.js` | the email onboarding state machine |
@@ -68,14 +72,18 @@ minutes: a sweep runs once a minute and tears its webviews down, leaving
 only the workspace's session (cookies, logins, identity) and its tab list
 (urls, titles, favicons, pins) in memory.
 
-The first switch back to a sleeping workspace re-attaches its tabs the
-same way an app-restart restore does: the tab strip comes back intact,
-pages load fresh, per-tab zoom is preserved. Sessions are never part of
+The first switch back to a sleeping workspace re-attaches the tab you
+were on right away - one guest renderer, not one per tab - while the
+other tabs keep their strip entries (urls, titles, favicons, pins) and
+attach the moment you open them, exactly like an app-restart restore:
+the tab strip comes back intact, pages load fresh, per-tab zoom is
+preserved. Sessions are never part of
 the teardown - a sleeping workspace does not get logged out, and its
 identity / user-agent / network settings are untouched. If you return to
 a workspace and see its tabs reloading, that is the sleep doing its job,
 not data loss. Memory now tracks what you are actually looking at instead
-of everything you have ever opened.
+of everything you have ever opened - on both sides of the cycle: hidden
+workspaces sleep, and waking one costs only the page you return to.
 
 ## The form engine
 

@@ -110,7 +110,7 @@ async function main() {
 
   console.log('\n== U1. update found -> downloaded -> ready ==');
   {
-    fs.rmSync(CFG, { recursive: true, force: true });
+    fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
     const { browser, page, elec } = await bootApp('/api/new');
     const waitEv = async (type, ms = 25000) => {
       const t0 = Date.now();
@@ -139,13 +139,18 @@ async function main() {
     // dev guard: install refuses in unpackaged builds
     const install = await page.evaluate(() => window.pigeonhole.updates.install('restart'));
     check('install blocked in dev build', install && install.ok === false && /dev/i.test(install.error || ''), JSON.stringify(install));
-    elec.kill(); try { await browser.close(); } catch { }
+    elec.kill('SIGKILL');
+    // SIGTERM lets Chromium children linger and hold the fixed CDP port -
+    // the next boot would attach to the zombie instead of the fresh app.
+    // SIGKILL + wait for the exit event before the next boot.
+    await new Promise(r => { elec.once('exit', r); setTimeout(r, 8000); });
+    try { await browser.close(); } catch { }
     await sleep(800);
   }
 
   console.log('\n== U2. no update path (older tag) stays silent ==');
   {
-    fs.rmSync(CFG, { recursive: true, force: true });
+    fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
     const { browser, page, elec } = await bootApp('/api/old');
     await page.waitForTimeout(6000);   // delay 600ms + generous margin
     const evs = await page.evaluate(() => (window.__upd || []).map(e => e.type));
@@ -156,7 +161,12 @@ async function main() {
     const snap = await page.evaluate(() => window.pigeonhole.updates ? null : null);
     const noAutoDl = await page.evaluate(() => (window.__upd || []).every(e => e.type !== 'update-download-progress' && e.type !== 'update-ready'));
     check('the downgrade never auto-downloads', noAutoDl === true, JSON.stringify(evs));
-    elec.kill(); try { await browser.close(); } catch { }
+    elec.kill('SIGKILL');
+    // SIGTERM lets Chromium children linger and hold the fixed CDP port -
+    // the next boot would attach to the zombie instead of the fresh app.
+    // SIGKILL + wait for the exit event before the next boot.
+    await new Promise(r => { elec.once('exit', r); setTimeout(r, 8000); });
+    try { await browser.close(); } catch { }
     await sleep(800);
   }
 
@@ -164,7 +174,7 @@ async function main() {
   {
     // seed a pending marker with a fake zip, boot with the old-release API:
     // reconcile must still announce ready
-    fs.rmSync(CFG, { recursive: true, force: true });
+    fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
     fs.mkdirSync(CFG + '/Pigeonhole', { recursive: true });
     const fakeZip = path.join(os.tmpdir(), 'pigeonhole-fake-9.8.0.zip');
     fs.writeFileSync(fakeZip, 'fakezip');
@@ -173,12 +183,17 @@ async function main() {
     await page.waitForTimeout(3000);
     const ready = await page.evaluate(() => (window.__upd || []).find(e => e.type === 'update-ready')?.payload);
     check('stale pending update re-announced', ready?.latest === '9.8.0', JSON.stringify(ready));
-    elec.kill(); try { await browser.close(); } catch { }
+    elec.kill('SIGKILL');
+    // SIGTERM lets Chromium children linger and hold the fixed CDP port -
+    // the next boot would attach to the zombie instead of the fresh app.
+    // SIGKILL + wait for the exit event before the next boot.
+    await new Promise(r => { elec.once('exit', r); setTimeout(r, 8000); });
+    try { await browser.close(); } catch { }
   }
 
   console.log('\n== U4. beta channel picks the pre-release from the list feed ==');
   {
-    fs.rmSync(CFG, { recursive: true, force: true });
+    fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
     // seed the store with the beta toggle on; the stable endpoint (/api/old)
     // would say "up to date", so any update event proves the beta feed was used
     fs.mkdirSync(CFG + '/Pigeonhole', { recursive: true });
@@ -202,13 +217,18 @@ async function main() {
     check('beta payload names v9.9.9-beta.1', avail?.latest === '9.9.9-beta.1', JSON.stringify(avail));
     check('beta payload is on the beta channel', avail?.channel === 'beta', JSON.stringify(avail));
     check('beta payload flagged prerelease', avail?.prerelease === true, JSON.stringify(avail));
-    elec.kill(); try { await browser.close(); } catch { }
+    elec.kill('SIGKILL');
+    // SIGTERM lets Chromium children linger and hold the fixed CDP port -
+    // the next boot would attach to the zombie instead of the fresh app.
+    // SIGKILL + wait for the exit event before the next boot.
+    await new Promise(r => { elec.once('exit', r); setTimeout(r, 8000); });
+    try { await browser.close(); } catch { }
     await sleep(800);
   }
 
   console.log('\n== U5. stable channel ignores the pre-release feed ==');
   {
-    fs.rmSync(CFG, { recursive: true, force: true });
+    fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
     // beta toggle off: the list endpoint exists but is never consulted; the
     // stable endpoint (/api/old) is older than the dev build -> silence
     const { browser, page, elec } = await bootApp('/api/old', '/api/list');
@@ -219,7 +239,12 @@ async function main() {
     // from the stable endpoint, and it is the downgrade)
     const payload = await page.evaluate(() => (window.__upd || []).find(e => e.type === 'update-available')?.payload);
     check('with beta off only the stable downgrade offer arrives', (evs || []).join(',') === 'update-available' && payload && payload.downgrade === true, JSON.stringify({ evs, payload }));
-    elec.kill(); try { await browser.close(); } catch { }
+    elec.kill('SIGKILL');
+    // SIGTERM lets Chromium children linger and hold the fixed CDP port -
+    // the next boot would attach to the zombie instead of the fresh app.
+    // SIGKILL + wait for the exit event before the next boot.
+    await new Promise(r => { elec.once('exit', r); setTimeout(r, 8000); });
+    try { await browser.close(); } catch { }
     await sleep(800);
   }
 

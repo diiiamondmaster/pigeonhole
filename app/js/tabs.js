@@ -121,24 +121,50 @@ function initIdleSweep() {
 
 // closed-tab stack (beta.7): Ctrl+Shift+T and the tab menu's "recently
 // closed" list draw from here. Internal pages are not worth reopening.
-const closedStacks = new Map();   // wsId -> [{url,title,favicon,pinned}]
+const closedStacks = new Map();   // wsId -> [{url,title,favicon,pinned,index}]
 const CLOSED_CAP = 10;
-function rememberClosed(wsId, t) {
+function rememberClosed(wsId, t, index) {
   if (!t || !/^https?:/i.test(t.url || '')) return;
   const st = closedStacks.get(wsId) || closedStacks.set(wsId, []).get(wsId);
-  st.unshift({ url: t.url, title: t.title || '', favicon: t.favicon || null, pinned: !!t.pinned });
+  st.unshift({ url: t.url, title: t.title || '', favicon: t.favicon || null, pinned: !!t.pinned, index });
   if (st.length > CLOSED_CAP) st.length = CLOSED_CAP;
 }
 export function closedList(wsId) { return (closedStacks.get(wsId) || []).slice(0, CLOSED_CAP); }
+
+// stable pins-first partition - the strip keeps pinned tabs in their own
+// block at the left; every reorder path funnels through this so the stored
+// order never scatters pins across a restart. Stable: each group keeps its
+// relative order, so a re-opened tab lands among its own kind exactly where
+// it was.
+function partitionPinned(l) {
+  const pins = l.filter(x => x.pinned), rest = l.filter(x => !x.pinned);
+  l.length = 0; l.push(...pins, ...rest);
+}
+
+// one shared reopen path for Ctrl+Shift+T AND the tab menu's "Reopen:"
+// entries: restore what the closed tab actually carried. It used to reopen
+// everything as a plain unpinned tab at the strip's end - the stack even
+// stored `pinned` and never read it, so a closed PIN came back unpinned and
+// parked among the unpinned tabs (pin loss through a plain undo).
+function reopenClosed(wsId, item) {
+  const t = createTab(wsId, { url: item.url, active: true });
+  t.title = item.title || '';
+  t.favicon = item.favicon || null;
+  t.pinned = !!item.pinned;
+  const l = tabs.get(wsId) || [];
+  l.splice(l.indexOf(t), 1);
+  const at = Math.max(0, Math.min(Number.isInteger(item.index) ? item.index : l.length, l.length));
+  l.splice(at, 0, t);
+  partitionPinned(l);
+  render(wsId);
+  persist(wsId);
+  return t;
+}
 export function undoClose(wsId) {
   const st = closedStacks.get(wsId) || [];
   const item = st.shift();
   if (!item) return null;
-  const t = createTab(wsId, { url: item.url, active: true });
-  t.title = item.title || '';
-  t.favicon = item.favicon || null;
-  render(wsId);
-  return t;
+  return reopenClosed(wsId, item);
 }
 
 // ---------- containers ----------
@@ -164,7 +190,7 @@ export function destroyWorkspace(wsId) {
 }
 
 // ---------- restore / boot ----------
-export function restoreWorkspace(wsId, storedTabs, { lazy = false } = {}) {
+export function restoreWorkspace(wsId, storedTabs, { lazy = false, activeOnly = false } = {}) {
   mountWorkspace(wsId);
   const list = (storedTabs || []).map(t => ({
     id: t.id || newTabId(),
@@ -180,7 +206,7 @@ export function restoreWorkspace(wsId, storedTabs, { lazy = false } = {}) {
   if (!list.length) list.push(makeTab(wsId, { url: NTP(wsId), active: true }));
   tabs.set(wsId, list);
   if (!list.some(t => t.active)) list[0].active = true;
-  if (!lazy) ensureWebviews(wsId);
+  if (!lazy) ensureWebviews(wsId, { activeOnly });
   return list;
 }
 
@@ -189,11 +215,21 @@ function makeTab(wsId, { url, active }) {
 }
 
 // ---------- webviews ----------
-export function ensureWebviews(wsId) {
+export function ensureWebviews(wsId, { activeOnly = false } = {}) {
   const c = containers.get(wsId);
   if (!c) return;
+  const activeId = currentTab(wsId)?.id;
   for (const t of tabs.get(wsId) || []) {
     if (!c.views.has(t.id)) {
+      if (activeOnly && t.id !== activeId) {
+        // lazy wake (the suspension counterpart): attach ONLY the tab the user
+        // is looking at; the others keep their strip entries and stay
+        // suspended. Invariant kept: t.suspended === true means "no webview in
+        // the container" - activateTab rebuilds on that flag the moment such a
+        // tab is opened, so the first click loads that page and nothing else.
+        t.suspended = true;
+        continue;
+      }
       t.suspended = false;
       c.views.set(t.id, buildWebview(wsId, t));
       if (t.active) syncViewVisibility(wsId);
@@ -362,7 +398,14 @@ export function createTab(wsId, { url = NTP(wsId), active = true, render: doRend
   const l = tabs.get(wsId) || tabs.set(wsId, []).get(wsId);
   if (active) l.forEach(x => x.active = false);
   l.push(t);
-  ensureWebviews(wsId);
+  // attach ONLY the new tab: a bare ensureWebviews() here attached EVERY
+  // suspended tab of the workspace - the first Ctrl+T (or guest _blank open)
+  // in a freshly restored workspace spawned all of its guests at once, the
+  // exact burst the lazy wake exists to prevent. The new tab still gets its
+  // guest immediately (a background open keeps loading - Chrome parity);
+  // suspended siblings stay suspended and rebuild on demand (activateTab).
+  const c = containers.get(wsId);
+  if (!c.views.has(t.id)) { c.views.set(t.id, buildWebview(wsId, t)); t.suspended = false; }
   if (active) {
     activateTab(wsId, t.id, { render: false });
   } else syncViewVisibility(wsId);
@@ -376,7 +419,7 @@ export function closeTab(wsId, tabId) {
   const i = l.findIndex(t => t.id === tabId);
   if (i === -1) return;
   const [closed] = l.splice(i, 1);
-  rememberClosed(wsId, closed);
+  rememberClosed(wsId, closed, i);
   const c = containers.get(wsId);
   const wv = c?.views.get(tabId);
   if (wv) { try { wv.remove(); } catch { } c.views.delete(tabId); }
@@ -397,7 +440,10 @@ export function activateTab(wsId, tabId, { render: doRender = true } = {}) {
   const t = l.find(x => x.id === tabId);
   if (!t) return;
   l.forEach(x => x.active = x.id === tabId);
-  if (t.suspended) {
+  // attach on demand: any tab without a webview (suspended by the idle sweep
+  // or skipped by a lazy wake) builds right here - the click loads that page
+  // and only that page
+  if (t.suspended || !containers.get(wsId)?.views.has(t.id)) {
     const c = containers.get(wsId);
     if (!c.views.has(t.id)) { c.views.set(t.id, buildWebview(wsId, t)); }
     t.suspended = false;
@@ -414,7 +460,7 @@ export function navigate(wsId, url) {
   if (!t) return createTab(wsId, { url, active: true });
   const c = containers.get(wsId);
   let wv = c?.views.get(t.id);
-  if (!wv) { ensureWebviews(wsId); wv = c?.views.get(t.id); }
+  if (!wv) { ensureWebviews(wsId, { activeOnly: true }); wv = c?.views.get(t.id); }
   t.url = url; t.lastError = null;
   loadWebview(wv, t);
   render(wsId);
@@ -452,7 +498,7 @@ export function goForward(wsId) { try { webviewOf(wsId)?.goForward(); } catch { 
 export function reload(wsId, { hard = false } = {}) {
   const t = currentTab(wsId);
   let wv = webviewOf(wsId, t);
-  if (!wv && t) { ensureWebviews(wsId); wv = webviewOf(wsId, t); }
+  if (!wv && t) { ensureWebviews(wsId, { activeOnly: true }); wv = webviewOf(wsId, t); }
   if (!wv || !t) return;
   let cur = '';
   try { cur = wv.getURL() || ''; } catch { }
@@ -532,11 +578,14 @@ export function switchWorkspace(wsId, { fromBoot = false } = {}) {
   // containers of workspaces never opened yet
   const w = S.ws(wsId);
   if (w && !containers.has(wsId)) {
-    restoreWorkspace(wsId, S.tabsFor(wsId), { lazy: false });
+    restoreWorkspace(wsId, S.tabsFor(wsId), { lazy: false, activeOnly: true });
     // restoreWorkspace may have mounted the container - mark it active now
     containers.get(wsId)?.root.classList.add('active');
   } else {
-    ensureWebviews(wsId);
+    // lazy wake: entering a workspace (slept by the sweep, or untouched since
+    // boot) attaches only the active tab - one guest renderer instead of one
+    // per tab, so coming back is instant instead of a spawn-and-load burst
+    ensureWebviews(wsId, { activeOnly: true });
   }
   render(wsId);
   bus.emit('ws-activated', { wsId, fromBoot });
@@ -580,6 +629,15 @@ export function render(wsId) {
   if (wsId !== S.getActiveWsId()) return;
   const strip = qs('#tabstrip');
   const l = tabs.get(wsId) || [];
+  // overflow preservation: replaceChildren() resets scrollLeft to 0, so every
+  // favicon/title/loading repaint yanked an overflowed strip back to its far
+  // left - the user's scroll position died on the next render (run 19).
+  // Capture the position (and which tab was active) BEFORE the rebuild: an
+  // unchanged active tab restores the old scroll; a CHANGED active tab
+  // (activation, close-shift, workspace switch-in) scrolls into view instead,
+  // so keyboard cycles and reopens are never invisible.
+  const prevScroll = strip.scrollLeft;
+  const prevActive = strip.querySelector('.tab.active')?.getAttribute('data-tab') || null;
   strip.replaceChildren();
   for (const t of l) {
     const fav = t.loading
@@ -593,7 +651,9 @@ export function render(wsId) {
       title: t.title || t.url,
       'data-tab': t.id,
       onclick: () => activateTab(wsId, t.id),
-      onauxclick: (e) => { if (e.button === 1) closeTab(wsId, t.id); },
+      // a pinned tab is protected from the accidental middle-click close
+      // (unpin first, or use the context menu - pin means keep)
+      onauxclick: (e) => { if (e.button === 1 && !t.pinned) closeTab(wsId, t.id); },
       oncontextmenu: (e) => { e.preventDefault(); tabMenu(e, wsId, t.id); }
     },
       fav,
@@ -610,6 +670,17 @@ export function render(wsId) {
     class: 'newtab-btn', html: icon('plus', 16), title: 'New tab (Ctrl+T)',
     'aria-label': 'New tab', onclick: () => createTab(wsId, { url: NTP(wsId), active: true })
   }));
+  // see the overflow note above: keep the scroll position, or reveal the
+  // newly-active tab (manual scrollLeft math - scrollIntoView would also
+  // scroll the fixed-layout ancestors)
+  const nowActive = strip.querySelector('.tab.active');
+  if (nowActive && nowActive.getAttribute('data-tab') !== prevActive) {
+    const sr = strip.getBoundingClientRect(), r = nowActive.getBoundingClientRect();
+    if (r.left < sr.left) strip.scrollLeft += r.left - sr.left - 2;
+    else if (r.right > sr.right) strip.scrollLeft += r.right - sr.right + 2;
+  } else {
+    strip.scrollLeft = prevScroll;
+  }
 }
 
 export function openInWorkspace(wsId, url, { focus = true } = {}) {
@@ -632,9 +703,17 @@ function initTabDrag() {
     if (!tabEl) return;
     drag = { wsId: S.getActiveWsId(), tabId: tabEl.getAttribute('data-tab'), el: tabEl,
       startX: e.clientX, startY: e.clientY, moved: false, pointerId: e.pointerId };
-    tabEl.setPointerCapture?.(e.pointerId);
+    try { tabEl.setPointerCapture?.(e.pointerId); } catch { } // synthetic pointers cannot capture - the drag still works
   });
-  strip.addEventListener('pointermove', (e) => {
+  // pointerdown owns the strip (it must start ON a tab); move/up/cancel live
+  // on WINDOW: with capture engaged they bubble from the captured node, but
+  // capture can be missing (synthetic pointers) or implicitly released when
+  // the pressed node is replaced by a mid-drag re-render - then a release
+  // outside the strip (over the sidebar, the webview area) would strand the
+  // drag: dangling userSelect:none, a half-armed reorder. finish() is
+  // idempotent (drag=null guards) so the extra window calls are no-ops when
+  // the drag already ended.
+  const onMove = (e) => {
     if (!drag || e.pointerId !== drag.pointerId) return;
     // the strip re-renders constantly (favicons, titles); the node captured
     // at pointerdown can be replaced before the drag even engages - look the
@@ -653,20 +732,34 @@ function initTabDrag() {
     }
     e.preventDefault();
     // live reorder: compare the POINTER position to sibling midpoints (the
-    // dragged node itself has not moved yet, so its own rect is useless here)
+    // dragged node itself has not moved yet, so its own rect is useless here).
+    // Pinned-block integrity: a PINNED tab only reorders against pinned
+    // siblings (pointer past the last pin clamps it to the end of the pinned
+    // block); an UNPINNED tab skips the pinned block entirely (it parks after
+    // the last pin - Chrome parity). The drop-at-end branch fires on the last
+    // sibling OF THE DRAG'S OWN GROUP - its next sibling is a group boundary
+    // (the newtab button or a pin/unpin transition) - NOT on the strip's
+    // lastElementChild, which is the newtab BUTTON: the old check could never
+    // match, so the right half of the last tab was a dead drop zone and a
+    // pinned tab could not move right within its block at all.
     const px = e.clientX;
+    const dragPinned = drag.el.classList.contains('pinned');
     const sibs = [...strip.querySelectorAll('.tab')].filter(n => n !== drag.el);
     for (const s of sibs) {
+      const sPinned = s.classList.contains('pinned');
+      if (sPinned !== dragPinned) continue;
       const r = s.getBoundingClientRect();
       if (r.width < 4) continue;
       if (px < r.left + r.width / 2 && s.previousElementSibling !== drag.el) {
         s.parentNode.insertBefore(drag.el, s); break;
       }
-      if (px > r.left + r.width / 2 && s.nextElementSibling !== drag.el && s === s.parentNode.lastElementChild) {
-        s.parentNode.insertBefore(drag.el, s.nextSibling); break;
+      const nxt = s.nextElementSibling;
+      const endOfGroup = !nxt || nxt.classList.contains('newtab-btn') || nxt.classList.contains('pinned') !== sPinned;
+      if (px > r.left + r.width / 2 && nxt !== drag.el && endOfGroup) {
+        s.parentNode.insertBefore(drag.el, nxt); break;
       }
     }
-  });
+  };
   const finish = (e) => {
     if (!drag || (e && e.pointerId !== drag.pointerId)) return;
     const { wsId, moved } = drag;
@@ -674,13 +767,17 @@ function initTabDrag() {
     drag = null;
     document.body.style.userSelect = '';
     el?.classList.remove('dragging');
-    el?.releasePointerCapture?.(e?.pointerId);
+    try { el?.releasePointerCapture?.(e?.pointerId); } catch { }
     if (!moved || !el) return;
     if (el.isConnected) {
       // sync the model to the DOM order the user just chose
       const order = [...qs('#tabstrip').querySelectorAll('.tab')].map(n => n.getAttribute('data-tab'));
       const l = tabs.get(wsId) || [];
       l.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+      // pinned-block invariant safety net: whatever the DOM showed mid-drag,
+      // the stored order keeps pins first (the stable partition preserves
+      // each group's relative order) so restoreWorkspace never scatters pins
+      partitionPinned(l);
       persist(wsId);
       render(wsId);
       // the click that follows a drag would re-activate the dragged tab - swallow it once
@@ -690,8 +787,9 @@ function initTabDrag() {
       bus.emit('tabs-reordered', { wsId });
     }
   };
-  strip.addEventListener('pointerup', finish);
-  strip.addEventListener('pointercancel', finish);
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', finish);
+  window.addEventListener('pointercancel', finish);
 }
 
 // pinned tabs (beta.7): compact favicon-first tabs at the strip's left;
@@ -717,8 +815,20 @@ export function moveTab(wsId, tabId, dir) {
   const i = l.findIndex(t => t.id === tabId);
   const j = i + dir;
   if (i === -1 || j < 0 || j >= l.length) return;
-  const [t] = l.splice(i, 1);
+  const t = l[i];
+  // group-boundary clamp - the context menu is the keyboard-free reorder
+  // path and upholds the SAME invariant the drag enforces (run 17): a pin
+  // never crosses into the unpinned block, an unpinned tab never jumps into
+  // the pinned block (stepping onto a differently-flagged neighbour means
+  // the move would break the boundary, so it is a no-op instead). BOTH
+  // sides coerce: makeTab tabs carry no pinned field at all (undefined),
+  // and a raw t.pinned !== l[j].pinned would treat every legal unpinned
+  // move as a boundary crossing
+  if (!!t.pinned !== !!l[j].pinned) return;
+  l.splice(i, 1);
   l.splice(j, 0, t);
+  // heal any pre-existing order breakage on the way out
+  partitionPinned(l);
   render(wsId);
   persist(wsId);
 }
@@ -743,12 +853,26 @@ function tabMenu(e, wsId, tabId) {
       icon: 'clock', kbd: 'Ctrl+Shift+T', action: () => undoClose(wsId)
     });
     for (const c of closed.slice(1, 4)) {
-      items.push({ label: `Reopen: ${(c.title || c.url).slice(0, 40)}`, icon: 'history', action: () => createTab(wsId, { url: c.url, active: true }) });
+      items.push({ label: `Reopen: ${(c.title || c.url).slice(0, 40)}`, icon: 'history', action: () => reopenClosed(wsId, c) });
     }
   }
   items.push({ sep: true });
   items.push({ label: 'Close tab', icon: 'close', kbd: 'Ctrl+W', danger: true, action: () => closeTab(wsId, tabId) });
   showMenu(e.clientX, e.clientY, items);
 }
+// the strip's scrollbar is hidden (height: 0) and tabs shrink only to a
+// 52px floor - with more tabs than fit, a mouse user had NO way to reach the
+// overflowed tabs. A vertical wheel over the strip scrolls the tabs
+// horizontally (Edge parity); guests never see this (it lives in the app
+// UI document, and the injected ctrl+wheel zoom script is guest-only).
+function initStripScroll() {
+  const strip = qs('#tabstrip');
+  strip.addEventListener('wheel', (e) => {
+    if (strip.scrollWidth <= strip.clientWidth + 1) return;
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); strip.scrollLeft += e.deltaY; }
+  }, { passive: false });
+}
+
 initTabDrag();
+initStripScroll();
 initIdleSweep();

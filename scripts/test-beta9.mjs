@@ -66,7 +66,7 @@ const site = http.createServer((req, res) => {
 });
 
 async function bootApp(cdp, cfg, name, { wipe = true } = {}) {
-  if (wipe) fs.rmSync(cfg, { recursive: true, force: true });
+  if (wipe) fs.rmSync(cfg, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   const env = {
     ...process.env,
     PH_E2E: '1', PH_POOL_OFF: '1', PH_NO_TRAFFIC: '1', PH_MULTI: '1',
@@ -120,7 +120,7 @@ async function main() {
   // and renderer chrome are absent, which the B-side tests never need.
   let peerN = 0;
   function bootPeer(peerScript, { wipe = true } = {}) {
-    if (wipe) fs.rmSync(CFG_B, { recursive: true, force: true });
+    if (wipe) fs.rmSync(CFG_B, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
     peerN += 1;
     const env = { ...process.env, PH_E2E: '1', PH_POOL_OFF: '1', PH_NO_GPU: '1', XDG_CONFIG_HOME: CFG_B, DISPLAY: ':96', ELECTRON_ENABLE_LOGGING: '1', PH_LANDEBUG: '1' };
     const out = fs.openSync(CFG_B + '-peer-' + peerN + '.log', 'w');

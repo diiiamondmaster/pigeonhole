@@ -97,9 +97,53 @@ The 1.3.0 line is feature-complete and promoted to stable as v1.3.0
   needs the OS language pack - Chromium resolves generic families against
   the OS font set.
 
+## Shipped in the 1.4.1 line (beta since v1.4.1-beta.1)
+
+- Waking a slept workspace is lazy now. The five-minute sweep (1.3.0)
+  put hidden workspaces to sleep, but the first switch back rebuilt EVERY
+  tab's webview in one go - a ten-tab workspace spawned ten guest
+  renderers and ten page loads at once, a wake-up spike right after the
+  machine had just been un-burdened. Only the tab you return to
+  re-attaches now; the rest attach on their first activation, the same
+  on-demand path background tab creation already used. Background tab
+  creation keeps its eager attach (browser parity).
+- Tab drag engine correctness pass (beta.2). Dragging a tab to the end
+  of the strip never worked (the drop-at-end check compared the tab to
+  the strip's lastElementChild - the new-tab BUTTON - and could never
+  match), and drag ignored pinned tabs entirely: pins could scatter
+  mid-strip, unpinned tabs could drop into the pinned block, and the
+  stored order broke the pins-first layout across restarts. Pins now
+  reorder only among themselves, unpinned tabs park after the last pin,
+  middle-click no longer closes a pinned tab, and a release outside the
+  strip ends the drag cleanly (move/release listeners on window).
+- Closed-tab reopen and menu moves respect the pinned block (beta.3).
+  Reopening a closed pin used to lose the pin - the recently-closed
+  stack stored it and never read it - and the context menu's Move
+  left/right could walk tabs across the block boundary. Reopens now
+  restore the pin and the tab's original position, menu moves clamp at
+  the boundary, and all reorder paths funnel through one pins-first
+  partition.
+- An overflowed tab strip stays sane (beta.4). The strip rebuilds on
+  every render (favicons, titles, loading spinners) and every rebuild
+  reset its scroll position to the far left - with more tabs than fit,
+  the strip kept snapping back while you were reading tabs further
+  right. The scroll position now survives every render, switching (or
+  reopening) a tab scrolls it into view, and the mouse wheel scrolls
+  the strip horizontally (the scrollbar is hidden, so the wheel is the
+  affordance).
+- Opening a tab keeps the lazy wake intact (beta.5). createTab called a
+  bare ensureWebviews(), which attached EVERY suspended tab of the
+  workspace - the first Ctrl+T (or a guest _blank open) in a freshly
+  restored workspace spawned all of its guest renderers at once, right
+  after the machine had just been un-burdened. The new tab gets its
+  guest and keeps loading (background opens too, browser parity); the
+  suspended ones stay asleep until first opened.
+
 ## Later
 
-- Nothing currently queued - the next line opens on the beta channel.
+- Nothing currently queued - the 1.4.1 line is riding the beta channel
+  toward its soak-gated stable promotion (see CHANGELOG.md; the latest
+  beta is always the prerelease on the Releases page).
 
 ## Not planned
 

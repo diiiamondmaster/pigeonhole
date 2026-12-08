@@ -78,24 +78,25 @@ app.whenReady().then(async () => {
     check('provider mock: captcha detected', d.captcha === true);
     const f = await runInWebview(win, providerFillScript(IDENTITY));
     check('provider mock: fill ok', f.ok === true, JSON.stringify(f).slice(0, 200));
+    // read-back against the real mock-page ids (emailLocal/domain/dob/terms -
+    // the page was rewritten by 239914d for real-provider parity; the old
+    // desired/dom/bd/bm/by/tos ids no longer exist and crashed this block)
     const vals = await runInWebview(win, `(() => ({
-      user: document.getElementById('desired').value,
-      dom: document.getElementById('dom').value,
+      user: document.getElementById('emailLocal').value,
+      dom: document.getElementById('domain').value,
       fn: document.getElementById('fn').value,
       ln: document.getElementById('ln').value,
-      bd: document.getElementById('bd').value,
-      bm: document.getElementById('bm').value,
-      by: document.getElementById('by').value,
+      dob: document.getElementById('dob').value,
       g: document.getElementById('g').value,
       pw: document.getElementById('pw').value,
       pw2: document.getElementById('pw2').value,
       sq: document.getElementById('sq').value,
-      tos: document.getElementById('tos').checked
+      tos: document.getElementById('terms').checked
     }))()`);
     check('provider mock: local part filled', vals.user === 'testuser042', vals.user);
     check('provider mock: domain selected', vals.dom === 'mockmail.com', vals.dom);
     check('provider mock: names filled', vals.fn === 'Test' && vals.ln === 'User');
-    check('provider mock: dob filled', vals.bd === '14' && vals.bm === '07' && vals.by === '1993', vals.bd + '/' + vals.bm + '/' + vals.by);
+    check('provider mock: dob filled', vals.dob === '1993-07-14', vals.dob);
     check('provider mock: gender selected', vals.g === 'female', vals.g);
     check('provider mock: password + confirm', vals.pw === IDENTITY.password && vals.pw2 === IDENTITY.password);
     check('provider mock: security answer', vals.sq === IDENTITY.answer);
@@ -132,7 +133,9 @@ app.whenReady().then(async () => {
 
   // ---------- live pages: detection only ----------
   for (const [name, url, expectKind] of [
-    ['proton signup', 'https://account.proton.me/signup', ['signup', 'none']],
+    // proton serves a bot-protection interstitial to datacenter IPs - the
+    // detect engine correctly reports kind=protected there; accept it.
+    ['proton signup', 'https://account.proton.me/signup', ['signup', 'none', 'protected']],
     ['example.com', 'https://example.com/', ['none']]
   ]) {
     try {

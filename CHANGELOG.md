@@ -1,5 +1,131 @@
 # Changelog
 
+## 1.4.1-beta.5 - 2026-12-07 (beta channel)
+
+**Opening a tab no longer breaks the lazy wake.** Hidden workspaces sleep
+to save memory, and waking one rebuilds only the tab you return to - but
+creating a tab defeated that: the very first Ctrl+T in a freshly restored
+workspace spawned EVERY suspended tab's guest renderer at once, a memory
+spike right after the machine had just been un-burdened.
+
+- **The new tab gets its renderer, nothing else does.** Suspended
+  siblings stay asleep until you actually click them; the new tab keeps
+  loading immediately (a background open too - browser parity).
+- Every create path is covered: Ctrl+T / the new-tab button, the quick
+  switcher, the wizard's "open inbox" background button, and guest
+  `_blank` link opens.
+
+Verified against the running app: the wssync suite grew to 51 checks
+(13 model-only records, one guest baseline; active and background
+creates attach exactly one guest each; suspended siblings still wake on
+demand; two source tripwires), inside the full gate - sixteen suites,
+410 checks, green.
+
+## 1.4.1-beta.4 - 2026-12-07 (beta channel)
+
+**An overflowed tab strip stays sane.** The strip rebuilds on every
+render - favicons, titles and loading spinners all repaint it - and
+every rebuild reset its scroll position to the far left. With more
+tabs than fit, the strip kept snapping back while you were reading
+tabs further right:
+
+- **The scroll position now survives every render.** A plain repaint
+  (a background title update, a favicon landing) restores the exact
+  scroll you had; nothing yanks the strip to its start anymore.
+- **Switching to a tab scrolls it into view.** Ctrl+Tab cycles,
+  closed-tab reopens, close-shifts and workspace switches could all
+  land on an active tab that was scrolled out of sight - the active
+  tab is now always revealed when it changes.
+- **The mouse wheel scrolls the strip.** The scrollbar is hidden by
+  design and tabs shrink only to a 52px floor, so a mouse user had no
+  way to reach the overflowed tabs at all; a vertical wheel notch now
+  scrolls the tabs horizontally (Edge parity). Guests never see this -
+  the handler lives in the app UI document.
+
+Verified against the running app: the wssync suite grew to 45 checks
+(a 30-tab lazy-mounted workspace overflows the strip; scroll survival,
+into-view activation, wheel scrolling and the three source tripwires),
+inside the full gate - sixteen suites, 404 checks, green.
+
+## 1.4.1-beta.3 - 2026-12-07 (beta channel)
+
+**Closed tabs come back as they were, and the pinned block holds on
+every reorder path.** Run 17 fixed the drag engine; the two remaining
+reorder paths that could still break the pinned-tabs layout get the
+same treatment:
+
+- **Reopening a closed pinned tab lost the pin.** The recently-closed
+  stack stored `pinned` on every entry and never read it: Ctrl+Shift+T
+  (and the tab menu's Reopen entries) brought a closed pin back as a
+  plain unpinned tab at the strip's end. Reopens now restore the pin
+  AND the tab's original position - the untouched tabs keep theirs.
+- **The context menu's Move left/right could walk a tab across the
+  pinned-block boundary** - a pin into the unpinned tabs, an unpinned
+  tab into the pin block - the same layout break the drag fixes
+  protected. Moves now clamp at the boundary, and every reorder path
+  (drag finish, menu move, reopen) funnels through one shared
+  pins-first partition that heals the stored order.
+- A legal move inside the unpinned group still swaps, of course.
+
+Gate coverage moved with the behavior: the wssync suite grew to 38
+checks (live reopen + move checks against the running app), gate now
+sixteen suites / 397 checks, green.
+
+## 1.4.1-beta.2 - 2026-12-06 (beta channel)
+
+**The tab strip drag engine got a correctness pass.** Two real bugs from
+triage, plus a hardening:
+
+- **Dragging a tab to the end of the strip never worked.** The
+  drop-at-end branch compared the dragged tab against the strip's last
+  element child - which is the new-tab BUTTON, so the condition could
+  never match. The right half of the last tab was a dead drop zone (and
+  a pinned tab could not move right within its block at all).
+- **Dragging ignored pinned tabs.** A pinned tab (compact, favicon-only)
+  could be dragged out of the pinned block and scattered mid-strip; an
+  unpinned tab could drop inside the block; the stored order kept
+  whatever mess resulted, so the pins-first layout broke across
+  restarts. Pins now reorder only among themselves, unpinned tabs park
+  after the last pin, and the model always stores pins first.
+- **Middle-click no longer closes a pinned tab.** A pin means keep:
+  unpin first, or use the context menu. Middle-click still closes
+  unpinned tabs.
+- **A release outside the strip can no longer strand a drag.** The
+  move/release listeners live on the window now - a drop over the
+  sidebar or the page area ends the drag cleanly instead of leaving
+  text selection frozen.
+
+Gate coverage moved with the behavior: the wssync suite grew to 31
+checks (real CDP mouse drags against the live strip), gate now sixteen
+suites / 390 checks, green.
+
+## 1.4.1-beta.1 - 2026-12-06 (beta channel)
+
+**Waking a slept workspace stops being a spike.** The 1.3.0 suspension
+work (beta.8) tore hidden workspaces' webviews down after five idle
+minutes - but the first switch back rebuilt EVERY tab's webview in one
+go: a ten-tab workspace spawned ten guest renderers and started ten
+page loads simultaneously, so the machine that was just un-burdened
+took a wake-up spike and the workspace took seconds to become
+interactive. The wake is lazy now:
+
+- **Only the tab you return to re-attaches.** switchWorkspace (and the
+  first-open-after-boot and navigate/reload attach fallbacks) attach the
+  active tab's webview only; every other tab stays suspended with its
+  strip entry and attaches on its first activation - the same on-demand
+  path background tab creation already used. activateTab's on-demand
+  attach is hardened to self-heal any missing view, so suspended ==
+  no-webview everywhere.
+- **Background tab creation keeps its eager attach** (browser parity:
+  a middle-click or Ctrl+click tab is meant to load ready).
+- Gate coverage moved with the behavior: the wssync suite grew to 24
+  checks (active-only wake asserted, on-demand attach verified), and a
+  uifix tripwire was re-pinned to the new call form.
+
+The beta line also carries the v1.4.0 stable work from main (merged:
+the CJK font kit - Noto SC + hangul fallbacks for fontless systems).
+Gate: SIXTEEN suites, 383 checks green.
+
 ## 1.4.0 - 2026-12-06 (stable channel)
 
 **Chinese, Japanese and Korean text now renders even when the operating

@@ -25,6 +25,17 @@ import { initFonts } from './fonts.js';
 let APP_INFO = { version: '1.0.0' };
 let ADS_BLOCKED = 0;
 
+// ph-events can fire before boot() finishes: subscribe at module-eval time -
+// the earliest the renderer can listen - and hand events to the dispatcher
+// below once the chrome is wired.
+const phEarlyEvents = [];
+let phEventSink = null;
+PH().onEvent((data) => {
+  const { type, payload } = data || {};
+  if (phEventSink) return phEventSink(data);
+  phEarlyEvents.push({ type, payload });
+});
+
 async function boot() {
   await S.refresh();
 
@@ -77,7 +88,11 @@ async function boot() {
   PH().extensions.adsCount().then(c => { ADS_BLOCKED = c.total || 0; updateAdsBadge(ADS_BLOCKED); renderStatusbar(); }).catch(() => { });
   PH().app.setTitle('Pigeonhole');
 
-  PH().onEvent(handleEvent);
+  // activate the full dispatcher; replay whatever landed during boot (update
+  // toasts fire here even when the update was found mid-init - the early
+  // handler above only mirrored the event, the UI work happens on replay)
+  phEventSink = handleEvent;
+  for (const e of phEarlyEvents.splice(0)) { try { phEventSink({ type: e.type, payload: e.payload }); } catch { } }
   window.addEventListener('keydown', onChromeKey, { capture: true });
 
   bus.on('ws-activated', () => { renderTopbar(); renderStatusbar(); syncAddr(); syncNav(); syncFillBtn(); });

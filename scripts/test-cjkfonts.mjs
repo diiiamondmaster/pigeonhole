@@ -117,7 +117,9 @@ const MEASURE_JS = `(async function(){
 })()`;
 
 async function bootApp(cfg, extraEnv, cdpPort) {
-  fs.rmSync(cfg, { recursive: true, force: true });
+  // Chromium children of the previous leg can still be flushing into the
+  // old cfg dir for a moment after the app exits - ENOTEMPTY races; retry.
+  fs.rmSync(cfg, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   const env = {
     ...process.env,
     PH_E2E: '1', PH_POOL_OFF: '1', PH_APP_URL: `http://127.0.0.1:${APP_PORT}/index.html`,
@@ -288,7 +290,12 @@ async function main() {
   check('K7: chrome kit FontFaces registered at boot (KR)', rk.loaded['"Noto Sans KR"'] === 'loaded', JSON.stringify(rk.loaded));
   check('K7: chrome --font stack renders CJK on a blind OS', rk.stackHasKit && rk.diff > 100, `diff=${rk.diff}`);
 
-  e1.kill(); try { await b1.close(); } catch { }
+  // SIGKILL + wait for the main process to actually exit: SIGTERM lets
+  // Chromium children linger for seconds and they keep writing into the
+  // cfg partition dirs, which ENOTEMPTY-crashes the next leg's cleanup.
+  e1.kill('SIGKILL');
+  await new Promise(r => { e1.once('exit', r); setTimeout(r, 8000); });
+  try { await b1.close(); } catch { }
 
   // ==========================================================================
   console.log('\n== HEALTHY LEG: the system has its own CJK fonts ==');
@@ -307,7 +314,9 @@ async function main() {
     check('K8: "Microsoft YaHei" alias NOT injected on a healthy system', rh.loads['"Microsoft YaHei"'] === 'none' || rh.loads['"Microsoft YaHei"'] === '', JSON.stringify(rh.loads['"Microsoft YaHei"']));
     check('K8: the kit families are still registered as fallbacks', rh.loads['"Noto Sans SC"'] === 'loaded', String(rh.loads['"Noto Sans SC"']));
   }
-  e2.kill(); try { await b2.close(); } catch { }
+  e2.kill('SIGKILL');
+  await new Promise(r => { e2.once('exit', r); setTimeout(r, 8000); });
+  try { await b2.close(); } catch { }
 
   if (!hadPlain) try { fs.rmSync(plain); } catch { }
   if (!hadStrict) try { fs.rmSync(strict); } catch { }

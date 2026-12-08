@@ -106,7 +106,7 @@ const mailSrv = http.createServer((req, res) => {
 });
 
 async function bootApp() {
-  fs.rmSync(CFG, { recursive: true, force: true });
+  fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   const env = {
     ...process.env,
     PH_E2E: '1', PH_POOL_OFF: '1', PH_APP_URL: `http://127.0.0.1:${APP_PORT}/index.html`,
@@ -390,7 +390,7 @@ async function main() {
   // ============ K10: legacy scan of the Downloads folder ============
   console.log('\n== K10. legacy backup import from Downloads ==');
   {
-    fs.rmSync(DL, { recursive: true, force: true });
+    fs.rmSync(DL, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
     fs.mkdirSync(DL, { recursive: true });
     fs.writeFileSync(path.join(DL, 'backup-tester777@tuta.com.tuta'), 'LEGACY-1');
     fs.writeFileSync(path.join(DL, 'recovery-ada.tuta'), 'LEGACY-2');
