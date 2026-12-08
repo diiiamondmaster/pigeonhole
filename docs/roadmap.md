@@ -141,8 +141,9 @@ The 1.3.0 line is feature-complete and promoted to stable as v1.3.0
 
 ## Later
 
-- Nothing currently queued - the 1.4.1 line just opened on the beta
-  channel.
+- Nothing currently queued - the 1.4.1 line is riding the beta channel
+  toward its soak-gated stable promotion (see CHANGELOG.md; the latest
+  beta is always the prerelease on the Releases page).
 
 ## Not planned
 
