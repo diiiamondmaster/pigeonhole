@@ -1,5 +1,65 @@
 # Changelog
 
+## 1.4.1 - 2026-12-08 (stable channel)
+
+**A quieter tab strip and honest memory use.** The 1.4.1 line is five
+beta cuts of tab-strip and resource-integrity work, each one shipped to
+the beta channel and soak-verified before this promotion.
+
+### The lazy wake
+
+Hidden workspaces sleep after five idle minutes. Waking one used to
+rebuild EVERY guest renderer in one go - a ten-tab workspace spawned
+ten renderers and ten page loads at once, a memory spike right after
+the machine had just been un-burdened. Only the tab you return to
+re-attaches now; the rest attach when you first click them, the same
+on-demand path background tab creation already used (beta.1).
+
+### The drag engine
+
+Dragging a tab to the end of an overflowed strip never worked (the
+drop-at-end check compared the tab against the strip's new-tab button
+and could never match), and drag ignored pinned tabs entirely: pins
+could scatter mid-strip and unpinned tabs could drop into the pinned
+block. Pins now reorder only among themselves, unpinned tabs park
+after the last pin, middle-click no longer closes a pinned tab, and
+releasing the drag outside the strip ends it cleanly (beta.2).
+
+### Pins keep their spot
+
+A closed pinned tab reopens pinned, in its original position - the
+recently-closed stack stored the pin and never read it. The context
+menu's move actions clamp at the pinned-block boundary instead of
+mixing pins into the unpinned tabs (beta.3).
+
+### The overflowed strip stays put
+
+The strip rebuilds on every render - favicons, titles, loading
+spinners - and every rebuild used to reset its scroll to the far
+left: with more tabs than fit, the strip kept snapping back while you
+were reading tabs further right. The scroll position now survives
+every render, switching (or reopening) a tab scrolls it into view,
+and the mouse wheel scrolls the strip horizontally (the scrollbar is
+hidden by design, so the wheel is the affordance) (beta.4).
+
+### Opening a tab keeps the lazy wake intact
+
+createTab called a bare ensureWebviews(), which attached EVERY
+suspended tab of the workspace: the first Ctrl+T (or a guest _blank
+open) in a freshly restored workspace spawned all of its guest
+renderers at once, right after the machine had just been un-burdened.
+The new tab gets its guest and keeps loading (background opens too -
+browser parity); the suspended ones stay asleep until first opened
+(beta.5).
+
+Verified against the running app: the gate runs sixteen end-to-end
+suites - 410 checks after this line's additions (the tab-strip suite
+grew from 24 to 51 checks across the line) - and each beta cut shipped
+only after the full gate was green on the exact shipped tree, with the
+final beta riding the beta channel through its soak before this
+promotion.
+
+
 ## 1.4.1-beta.5 - 2026-12-07 (beta channel)
 
 **Opening a tab no longer breaks the lazy wake.** Hidden workspaces sleep

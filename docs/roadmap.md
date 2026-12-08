@@ -97,7 +97,7 @@ The 1.3.0 line is feature-complete and promoted to stable as v1.3.0
   needs the OS language pack - Chromium resolves generic families against
   the OS font set.
 
-## Shipped in the 1.4.1 line (beta since v1.4.1-beta.1)
+## Shipped in v1.4.1 (stable)
 
 - Waking a slept workspace is lazy now. The five-minute sweep (1.3.0)
   put hidden workspaces to sleep, but the first switch back rebuilt EVERY
@@ -141,9 +141,7 @@ The 1.3.0 line is feature-complete and promoted to stable as v1.3.0
 
 ## Later
 
-- Nothing currently queued - the 1.4.1 line is riding the beta channel
-  toward its soak-gated stable promotion (see CHANGELOG.md; the latest
-  beta is always the prerelease on the Releases page).
+- Nothing currently queued - the next line opens on the beta channel.
 
 ## Not planned
 
