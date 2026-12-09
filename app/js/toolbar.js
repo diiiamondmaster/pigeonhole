@@ -25,8 +25,13 @@ export function initToolbar() {
   qs('#reloadBtn').addEventListener('click', (e) => {
     const btn = qs('#reloadBtn');
     btn.classList.remove('spin');
-    // restart the CSS animation on a fresh frame
-    requestAnimationFrame(() => btn.classList.add('spin'));
+    // restart the CSS animation synchronously: a forced reflow re-triggers
+    // the keyframes without waiting for a frame - requestAnimationFrame
+    // stalls on occluded/backgrounded windows (Chromium pauses rAF there),
+    // which used to leave the click feedback invisible exactly on the
+    // slow/occluded windows the feedback exists for
+    void btn.offsetWidth;
+    btn.classList.add('spin');
     setTimeout(() => btn.classList.remove('spin'), 1100);
     Tabs.reload(S.getActiveWsId(), { hard: !!e.shiftKey });
   });
