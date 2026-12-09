@@ -11,6 +11,13 @@
 //   U7  tripwires (source): hard-reload action exists on both key paths
 //       (chrome onChromeKey + guest mapShortcut) and the menu; the guest
 //       context menu carries a reload action
+//   U9  shortcut parity (beta.8): mapShortcut extracted from main/main.js and
+//       driven with real input objects - the guest table answers the same
+//       README-promised keys as the chrome table (Ctrl+Tab = workspaces,
+//       Ctrl+Alt+R/P page tools, Ctrl+1..9 tiles, Ctrl+Shift+E panel,
+//       Ctrl+Shift+T reopen; Ctrl+B deliberately unbound = the documented
+//       exception); the chrome table answers the zoom keys and Ctrl+0 is
+//       zoom-reset, not a phantom workspace 10
 //   U8  tripwires (source): every net.request response handler in the main
 //       process listens for the stream's 'error' (the ERR_TUNNEL dialogs)
 //       and main.js installs the uncaughtException/unhandledRejection net
@@ -194,6 +201,31 @@ async function main() {
   check('U7e toolbar click feeds feedback + hard path', src.toolbar.includes('spin') && src.toolbar.includes('{ hard: !!e.shiftKey }'));
   check('U7f Tabs.reload signature takes { hard }', src.tabs.includes('reload(wsId, { hard = false } = {})'));
   check('U7g reload() attaches lazily-suspended webviews', src.tabs.includes('ensureWebviews(wsId, { activeOnly: true }); wv = webviewOf(wsId, t);'));
+  // U9: shortcut parity (beta.8) - the guest table (main mapShortcut) and the
+  // chrome table (onChromeKey) must answer the same README-promised keys the
+  // same way. The README promises "every shortcut above also works while
+  // focus is inside a web page" with ONE documented exception (Ctrl+B, which
+  // pages keep for bold). mapShortcut is extracted from the main-process
+  // source and driven with real input objects, so the checks exercise the
+  // actual dispatch logic, not just its text.
+  const mapSrc = src.mapShortcut;
+  const mapFn = mapSrc.slice(mapSrc.indexOf('function mapShortcut'), mapSrc.indexOf('function createWindow'));
+  const mapShortcut = mapFn.includes('function mapShortcut') && mapFn.includes('return null')
+    ? (new Function(mapFn + '; return mapShortcut;'))()
+    : null;
+  check('U9 mapShortcut extracted cleanly from main/main.js', typeof mapShortcut === 'function');
+  const run = (c, a, s, key) => (mapShortcut ? mapShortcut({ control: c, meta: false, alt: a, shift: s, key }) : null);
+  check('U9a guest Ctrl+Tab cycles WORKSPACES (beta.7 semantics)', run(true, false, false, 'Tab')?.action === 'cycle-ws', JSON.stringify(run(true, false, false, 'Tab')));
+  check('U9b guest Ctrl+Shift+Tab cycles workspaces backwards', run(true, false, true, 'Tab')?.action === 'cycle-ws-back');
+  check('U9c guest Ctrl+Alt+R opens reader view', run(true, true, false, 'r')?.action === 'reader');
+  check('U9d guest Ctrl+Alt+P pops the video out', run(true, true, false, 'p')?.action === 'pip');
+  check('U9e guest Ctrl+5 jumps to workspace tile 5', (() => { const r = run(true, false, false, '5'); return r && r.action === 'ws-switch' && r.n === 5; })(), JSON.stringify(run(true, false, false, '5')));
+  check('U9f guest Ctrl+0 resets zoom', run(true, false, false, '0')?.action === 'zoom-reset');
+  check('U9g guest Ctrl+Shift+E opens the extensions panel', run(true, false, true, 'e')?.action === 'ext-panel');
+  check('U9h guest Ctrl+Shift+T reopens the closed tab', run(true, false, true, 't')?.action === 'undo-close');
+  check('U9i guest Ctrl+B stays unbound (pages keep bold - the documented exception)', run(true, false, false, 'b') === null, JSON.stringify(run(true, false, false, 'b')));
+  check('U9j chrome table answers zoom keys (README: Ctrl+= / Ctrl+- / Ctrl+0)', src.chromeKey.includes("runAction('zoom-in')") && src.chromeKey.includes("runAction('zoom-out')") && src.chromeKey.includes("runAction('zoom-reset')"));
+  check('U9k chrome Ctrl+0 is zoom-reset, not a phantom workspace 10', src.chromeKey.includes("/^[1-9]$/.test(k)") && src.chromeKey.includes("runAction('zoom-reset')") && src.chromeKey.includes("k === '0' ? 10 : Number(k)"), 'Ctrl digit rule is 1-9 + zoom-reset exists + Alt+0 keeps ws 10');
   // U8: every net.request response handler listens for stream errors
   for (const f of ['main/proxypool.js', 'main/updater.js', 'main/ipc.js']) {
     const t = fs.readFileSync(path.join(ROOT, f), 'utf8');
