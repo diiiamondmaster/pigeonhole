@@ -270,6 +270,14 @@ hides or shows the sidebar while the shell around the page has focus).
   behind a tofu probe, so healthy systems never change by a pixel.
   See [CHANGELOG.md](CHANGELOG.md) and
   [docs/how-it-works.md](docs/how-it-works.md).
+- **v1.4.1 shipped - a quieter tab strip and honest memory use.** Waking
+  a sleeping workspace re-attaches only the tab you return to (the rest
+  attach on first click, so a ten-tab wake no longer spawns ten
+  renderers at once), dragging a tab to the end of an overflowed strip
+  finally lands, pins reorder only among themselves and a closed pinned
+  tab reopens pinned in its original position, and the overflowed strip
+  keeps its scroll position across rebuilds - the wheel scrolls it.
+  See [CHANGELOG.md](CHANGELOG.md) and [docs/roadmap.md](docs/roadmap.md).
 
 ## For developers
 
