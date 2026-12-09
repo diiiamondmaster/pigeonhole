@@ -1,7 +1,7 @@
 {
   "name": "pigeonhole",
   "productName": "Pigeonhole",
-  "version": "1.4.1",
+  "version": "1.4.1-beta.6",
   "description": "A lightweight multi-identity workspace browser. Every account gets its own clean room.",
   "main": "main/main.js",
   "license": "MIT",
@@ -17,5 +17,8 @@
     "electron": "^38.8.6",
     "playwright": "^1.65.1",
     "resedit": "^3.1.1"
+  },
+  "allowScripts": {
+    "electron@38.8.6": true
   }
 }

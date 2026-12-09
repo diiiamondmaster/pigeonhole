@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.4.1-beta.6 - 2026-12-09 (beta channel)
+
+**The reload feedback is frame-independent.** The reload button's spin
+was applied on the next rendered frame (requestAnimationFrame): Chromium
+pauses rAF on occluded and backgrounded windows, so on exactly the
+slow/hidden windows the feedback exists for, the click could stay
+invisible - "the reload button does not work" again, the very complaint
+the spin was built to answer.
+
+- **The spin class is applied synchronously** and the animation
+  restarts with a forced reflow: click feedback no longer depends on
+  frame timing at all.
+- **Caught by the gate:** the uifix suite's click-feedback check (U4)
+  reads the button state in the same tick as the click - exactly the
+  no-frame condition - and went red on this build before the fix.
+
+Verified against the running app: the full gate - sixteen suites, 397
+checks, green - before and after the fix. The README roadmap now also
+carries the v1.4.1 stable milestone.
+
 ## 1.4.1 - 2026-12-08 (stable channel)
 
 **A quieter tab strip and honest memory use.** The 1.4.1 line is five
