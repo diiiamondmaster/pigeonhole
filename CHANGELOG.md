@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.4.1-beta.7 - 2026-12-09 (beta channel)
+
+**Two trust-and-feedback fixes: the sidebar now expands to the width it
+actually needs, and the self-updater refuses junk before it can install
+it.**
+
+- **Sidebar expand no longer pins a stale width.** Expanding from
+  collapsed animates the width over 0.16 s while the workspace tiles
+  re-wrap DURING the animation; the fit routine measured that mid-flight
+  layout and could pin a wrong inline width (observed 239 px where the
+  settled tiles need 184 px). The sidebar then stayed too wide until the
+  next resize. A settle re-fit now runs once the width transition has
+  finished. Caught by the rebuilt e2e-v105 gate run going red on the
+  shipped beta.6 tree.
+- **The updater verifies downloads before arming them.** Captive portals
+  and broken proxies answer HTTP 200 with an HTML page, and a truncated
+  download can still end with a clean stream close - both used to be
+  saved, marked pending-update and handed to the quit-time installer,
+  which then failed silently after five extract attempts. The download
+  is now refused (a) when the body is shorter than the announced
+  content-length, (b) when it lacks the zip magic, (c) when its size
+  does not match what the release API reported; pending markers from
+  earlier sessions get the same checks on boot and at install time.
+  Rejected files are removed from temp and surface as an update-error
+  toast instead of a silent failure.
+- **Updater E2E grows U6** (truncation + captive-portal mock endpoints):
+  both must end in update-error with no pending marker and no zip left
+  in temp. Updater suite: 18 -> 28 checks; the full gate - sixteen
+  suites, 407 checks - is green before and after.
+
 ## 1.4.1-beta.6 - 2026-12-09 (beta channel)
 
 **The reload feedback is frame-independent.** The reload button's spin
