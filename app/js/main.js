@@ -485,8 +485,13 @@ function onChromeKey(e) {
   else if (a && !c && k === 'arrowleft') { e.preventDefault(); runAction('back'); }
   else if (a && !c && k === 'arrowright') { e.preventDefault(); runAction('forward'); }
   else if (a && !c && k === 'home') { e.preventDefault(); runAction('home'); }
-  // Ctrl+1..9 jumps to that workspace tile (Alt+N keeps working)
-  else if (c && !a && !s && /^[0-9]$/.test(k)) { e.preventDefault(); runAction('ws-switch', { n: k === '0' ? 10 : Number(k) }); }
+  else if (c && !a && (k === '+' || k === '=')) { e.preventDefault(); runAction('zoom-in'); }
+  else if (c && !a && k === '-') { e.preventDefault(); runAction('zoom-out'); }
+  else if (c && !a && k === '0') { e.preventDefault(); runAction('zoom-reset'); }
+  // Ctrl+1..9 jumps to that workspace tile (Alt+N keeps working); Ctrl+0 is
+  // zoom-reset above (README table) - the old [0-9] regex sent it to a
+  // workspace 10 that no tile advertises
+  else if (c && !a && !s && /^[1-9]$/.test(k)) { e.preventDefault(); runAction('ws-switch', { n: Number(k) }); }
   else if (a && !c && /^[0-9]$/.test(k)) { e.preventDefault(); runAction('ws-switch', { n: k === '0' ? 10 : Number(k) }); }
   else if (c && e.altKey && k === 'r') { e.preventDefault(); runAction('reader'); }
   else if (c && e.altKey && k === 'p') { e.preventDefault(); runAction('pip'); }
