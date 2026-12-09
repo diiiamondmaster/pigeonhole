@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.4.1-beta.8 - 2026-12-09 (beta channel)
+
+**The keyboard now means the same thing everywhere: the guest key table
+answers every shortcut the README promises, and the chrome table stops
+contradicting it.**
+
+- **Ctrl+Tab cycles workspaces inside pages too.** beta.7 moved the
+  chrome's Ctrl+Tab to workspace cycling (MRU), but the guest table -
+  the one that answers while focus is inside a web page - kept the old
+  tab-cycling semantics. The same key cycled tabs or workspaces
+  depending on where focus happened to sit. One key, one meaning:
+  workspaces on both sides; in-workspace tab cycling stays on
+  Ctrl+PageUp/PageDown.
+- **Reader view and picture-in-picture now work inside pages.** The
+  README lists Ctrl+Alt+R / Ctrl+Alt+P under page tools and promises
+  "every shortcut above also works while focus is inside a web page" -
+  both only answered while the chrome had focus.
+- **Ctrl+1..9 jumps to workspace tiles from inside pages.** Only Alt+N
+  answered there before; the chrome side answered Ctrl too.
+- **Ctrl+Shift+E (extensions panel) reaches pages** alongside its
+  chrome-side twin. Ctrl+B stays deliberately unbound inside pages -
+  the one documented exception (pages keep it for bold).
+- **The chrome table answers the zoom keys, and Ctrl+0 stops inventing
+  a workspace.** Ctrl+0 was routed to "workspace 10" by a [0-9] digit
+  rule - a tile that does not exist, contradicting the README's zoom
+  row. Ctrl+0 now resets zoom; Ctrl+= / Ctrl+- work while the chrome
+  has focus; Alt+0 keeps jumping to workspace 10.
+- **U9 shortcut-parity block in the uifix suite**: mapShortcut is
+  extracted from main/main.js and driven with real input objects - 12
+  checks pin the parity contract (including the Ctrl+B exception and
+  the Ctrl+0 fix). uifix suite: 23 -> 35 checks; the full gate - sixteen
+  suites, 419 checks - is green before and after.
+
 ## 1.4.1-beta.7 - 2026-12-09 (beta channel)
 
 **Two trust-and-feedback fixes: the sidebar now expands to the width it
