@@ -541,14 +541,20 @@ export function applyCollapsed(collapsed) {
   // an inline width beats any selector, so width:0 (collapsed) could never
   // win while one was set. Expanding re-fits from real content right after.
   qs('#sidebar').style.width = '';
-  if (!collapsed) requestAnimationFrame(fitColumns);
+  if (!collapsed) {
+    requestAnimationFrame(fitColumns);
+    // expanding animates width 0 -> fitted over 0.16s, and the tiles re-wrap
+    // DURING that animation — so the rAF fit above can measure a mid-flight
+    // layout and pin a stale width (observed: 239 inline vs 184 settled).
+    // Re-fit once the width transition has actually finished (0.16s + margin).
+    setTimeout(() => { if (!qs('#app').classList.contains('sb-collapsed')) fitColumns(); }, 200);
+  }
 }
 
 export function toggleSidebar() {
   const collapsed = !qs('#app').classList.contains('sb-collapsed');
   applyCollapsed(collapsed);
   PH().ui.set({ sidebarCollapsed: collapsed });
-  if (!collapsed) requestAnimationFrame(fitColumns);
 }
 
 // ---- simple prompt (used by rename) ----
