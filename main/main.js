@@ -281,6 +281,10 @@ function mapShortcut(input) {
   if (c && s && !a && k === 'l') return { action: 'lock' };
   // hard reload (bypass cache) - Chrome parity for the reload system
   if (c && s && !a && k === 'r') return { action: 'hard-reload' };
+  // extensions panel - same reach as the chrome table (the README promises
+  // every advertised shortcut works inside pages; this one ships unadvertised
+  // but the chrome side answers it, so pages answer it too)
+  if (c && s && !a && k === 'e') return { action: 'ext-panel' };
   if (c && !a && k === 't') return { action: 'new-tab' };
   if (c && !a && k === 'w') return { action: 'close-tab' };
   if (c && !a && k === 'l') return { action: 'focus-address' };
@@ -296,10 +300,20 @@ function mapShortcut(input) {
   if (c && !a && k === 'h') return { action: 'history' };
   if (c && a && k === 'i') return { action: 'devtools-guest' };
   if (c && s && k === 'i') return { action: 'devtools' };
-  if (c && !a && k === 'tab') return { action: s ? 'prev-tab' : 'next-tab' };
+  // page tools - README lists Ctrl+Alt+R / Ctrl+Alt+P under "works inside a
+  // web page too"; until now they only answered while the chrome had focus
+  if (c && a && !s && k === 'r') return { action: 'reader' };
+  if (c && a && !s && k === 'p') return { action: 'pip' };
+  // beta.7 moved the chrome's Ctrl+Tab to workspace cycling (MRU); the guest
+  // table kept the pre-beta.7 tab semantics - pressing the same key in a page
+  // cycled tabs instead. One key, one meaning everywhere: workspaces.
+  if (c && !a && k === 'tab') return { action: s ? 'cycle-ws-back' : 'cycle-ws' };
   // README-shortcuts parity: in-workspace tab cycling is Ctrl+PageUp/PageDown
   if (c && !a && k === 'pageup') return { action: 'prev-tab' };
   if (c && !a && k === 'pagedown') return { action: 'next-tab' };
+  // README-shortcuts parity: Ctrl+1..9 jumps to that workspace tile (the
+  // chrome table answers it; inside pages only Alt+N used to answer)
+  if (c && !a && !s && /^[1-9]$/.test(k)) return { action: 'ws-switch', n: Number(k) };
   if (c && !a && k === '0') return { action: 'zoom-reset' };
   if (c && !a && (k === '+' || k === '=')) return { action: 'zoom-in' };
   if (c && !a && k === '-') return { action: 'zoom-out' };
