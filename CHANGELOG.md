@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.4.1-beta.9 - 2026-12-10 (beta channel)
+
+**First paint first: the window now comes up before the network bring-up,
+and a boot-performance probe ships with the repo.**
+
+- **The window paints while the network stack comes up.** App boot used
+  to run the whole network bring-up BEFORE creating the window:
+  per-workspace proxy application awaited serially, then the interface
+  watcher, the socket-pool warm-up and the traffic meters. With real
+  proxy workspaces on a real network that is a serial hazard - first
+  paint = proxy I/O + renderer load, growing with every workspace
+  routed through the pool. The chrome shell never routes through a
+  workspace exit and guests only navigate once the user interacts, so
+  createWindow() now runs right after the cheap local wiring and the
+  network stack comes up behind the paint.
+- **Measured, not guessed.** A new env-gated boot timeline
+  (PH_BOOT_TRACE=1 - silent in production) prints a per-phase trace,
+  and scripts/boot-perf.mjs boots the app with it and reports a median
+  time-to-paint. Fresh-config numbers: main-process boot complete at
+  ~60ms, median time-to-paint ~320ms before and after the reorder
+  (within run noise) - the change removes the paint-vs-network
+  dependency, not the typical-case cost. The trace writes synchronously
+  to fd 2 so a hard kill cannot lose it.
+- **U10 tripwires** in the uifix suite pin the ordering permanently:
+  createWindow() must precede the proxy bring-up, the trace must be
+  env-gated, fd-2 synchronous, and the ready-to-show mark must exist.
+  uifix: 35 -> 40 checks; the full gate - sixteen suites, 424 checks -
+  is green before and after.
+
 ## 1.4.1-beta.8 - 2026-12-09 (beta channel)
 
 **The keyboard now means the same thing everywhere: the guest key table
