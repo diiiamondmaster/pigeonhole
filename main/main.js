@@ -381,8 +381,9 @@ function createWindow() {
   // the preload listener is installed before page scripts run, so a replay
   // after did-finish-load is always received
   mainWindow.webContents.on('did-finish-load', flushPhEventBacklog);
+  mainWindow.webContents.on('did-finish-load', () => bootMark('did-finish-load'));
 
-  mainWindow.on('ready-to-show', () => mainWindow.show());
+  mainWindow.on('ready-to-show', () => { bootMark('ready-to-show'); mainWindow.show(); });
   mainWindow.on('closed', () => { mainWindow = null; });
   // optional app-lock policy: locking when the window is minimized
   mainWindow.on('minimize', () => { if (applock.isLocked().lockOnMinimize) applock.lock(); });
@@ -415,11 +416,27 @@ function createWindow() {
 }
 
 // ---- app lifecycle ----
+// boot-phase timeline for scripts/boot-perf.mjs - completely silent unless
+// PH_BOOT_TRACE is set (production ships no trace output); the first call
+// sets the clock origin, so every mark reads as +ms since app-boot entry.
+// Written synchronously to fd 2 on purpose: console.log to a redirected fd
+// is block-buffered, and a SIGKILL from the probe would discard the whole
+// buffer - the trace must survive even a hard kill.
+let bootT0 = null;
+function bootMark(what) {
+  if (!process.env.PH_BOOT_TRACE) return;
+  if (bootT0 === null) bootT0 = Date.now();
+  try { fs.writeSync(2, `[boot] ${what} +${Date.now() - bootT0}ms\n`); } catch { }
+}
+
 app.whenReady().then(async () => {
+  bootMark('when-ready-enter');
   store.load();
+  bootMark('store-loaded');
   registerProxyAuthHandler();   // answers proxy auth from the encrypted store
   extensions.init();            // content-script injection + adshield tracking
   cjk.init();                   // CJK font kit: bundled fonts into every guest
+  bootMark('extensions-cjk-ready');
 
   if (process.argv.includes('--demo')) seedDemo();
 
@@ -433,11 +450,12 @@ app.whenReady().then(async () => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ph-event', { type, payload });
   }, store);
   if (!IS_DEV || process.env.PH_MENU !== '0') buildAppMenu(() => mainWindow);
+  bootMark('ipc-ready');
 
   // make sure every existing workspace session gets download handling,
   // extension wiring and its own proxy route
   for (const w of store.state.workspaces) sessionForPartition('persist:' + w.id);
-  await applyAllProxies(sessionForPartition);
+  bootMark('sessions-created');
 
   // beta.8: LAN sync (sealed bundles over the local network / Tailscale),
   // the app lock, and per-workspace traffic meters
@@ -449,7 +467,21 @@ app.whenReady().then(async () => {
   applock.init(store, sendEvent);
   permissions.init(store, sendEvent);
   applock.startIdleWatch();
+  bootMark('chrome-support-ready');
+
+  // FIRST PAINT FIRST (beta.9): the window used to wait for the whole
+  // network bring-up below - per-workspace proxy application, the interface
+  // watcher, the socket-pool warm-up and the traffic meters. None of it is
+  // needed to show the chrome: the shell never routes through a workspace
+  // exit, and guests only navigate once the user interacts (well after the
+  // proxy pass below completes). The window now paints while the network
+  // stack comes up behind it.
+  createWindow();
+  bootMark('window-created');
+
   if (!process.env.PH_NO_TRAFFIC) traffic.attach(sessionForPartition, store);
+  await applyAllProxies(sessionForPartition);
+  bootMark('proxies-applied');
 
   // beta.8 Tailscale fix: watch the interface list. A VPN/Tailscale adapter
   // appearing (or vanishing) mid-session leaves every workspace session with
@@ -523,17 +555,19 @@ app.whenReady().then(async () => {
     powerMonitor.on('unlock-screen', () => { if (sleptSinceRecover) wakeRecover('unlock-screen'); });
   } catch (e) { console.error('[wake] powerMonitor unavailable:', e.message); }
 
+  bootMark('network-watchers-ready');
+
   // free proxy pool: load the cached verified exits and warm/refresh as needed
   pool.init();
   // one-time upgrade: existing never-configured workspaces get pool exits
   pool.migrate().catch(() => { });
-
-  createWindow();
+  bootMark('pool-ready');
 
   // self-update: re-arm a pending download (the chrome needs a moment to
   // attach its listeners), then check GitHub in the background
   setTimeout(() => updater.reconcilePending(), 2500);
   setTimeout(() => updater.autoCheck(), Number(process.env.PH_UPDATE_DELAY) || 6000);
+  bootMark('boot-complete');
 });
 
 app.on('window-all-closed', () => {
