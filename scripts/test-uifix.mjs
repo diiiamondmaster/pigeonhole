@@ -18,6 +18,10 @@
 //       Ctrl+Shift+T reopen; Ctrl+B deliberately unbound = the documented
 //       exception); the chrome table answers the zoom keys and Ctrl+0 is
 //       zoom-reset, not a phantom workspace 10
+//   U10 first-paint-first boot (beta.9): createWindow() runs before the
+//       proxy bring-up in whenReady; the PH_BOOT_TRACE boot timeline is
+//       env-gated, writes synchronously to fd 2, and the boot-perf probe
+//       ships with the repo (scripts/boot-perf.mjs)
 //   U8  tripwires (source): every net.request response handler in the main
 //       process listens for the stream's 'error' (the ERR_TUNNEL dialogs)
 //       and main.js installs the uncaughtException/unhandledRejection net
@@ -226,6 +230,17 @@ async function main() {
   check('U9i guest Ctrl+B stays unbound (pages keep bold - the documented exception)', run(true, false, false, 'b') === null, JSON.stringify(run(true, false, false, 'b')));
   check('U9j chrome table answers zoom keys (README: Ctrl+= / Ctrl+- / Ctrl+0)', src.chromeKey.includes("runAction('zoom-in')") && src.chromeKey.includes("runAction('zoom-out')") && src.chromeKey.includes("runAction('zoom-reset')"));
   check('U9k chrome Ctrl+0 is zoom-reset, not a phantom workspace 10', src.chromeKey.includes("/^[1-9]$/.test(k)") && src.chromeKey.includes("runAction('zoom-reset')") && src.chromeKey.includes("k === '0' ? 10 : Number(k)"), 'Ctrl digit rule is 1-9 + zoom-reset exists + Alt+0 keeps ws 10');
+  // U10: first-paint-first boot (beta.9) - the window must come up before the
+  // network bring-up, and the boot trace must stay silent in production
+  const mainSrc10 = src.mapShortcut;   // main/main.js, already read above
+  const whenReadyAt = mainSrc10.indexOf('app.whenReady()');
+  const createAt = mainSrc10.indexOf('  createWindow();', whenReadyAt);
+  const proxiesAt = mainSrc10.indexOf('  await applyAllProxies(sessionForPartition);', whenReadyAt);
+  check('U10a createWindow() runs BEFORE the proxy bring-up in whenReady', whenReadyAt !== -1 && createAt !== -1 && proxiesAt !== -1 && createAt < proxiesAt, `create@${createAt} proxies@${proxiesAt}`);
+  check('U10b bootMark is env-gated (no trace output in production)', mainSrc10.includes("if (!process.env.PH_BOOT_TRACE) return;"));
+  check('U10c boot trace writes synchronously to fd 2 (SIGKILL-safe)', mainSrc10.includes('fs.writeSync(2,'));
+  check('U10d ready-to-show carries the boot mark (probe paint signal)', mainSrc10.includes("bootMark('ready-to-show')"));
+  check('U10e the boot-perf probe ships with the repo', fs.existsSync(path.join(ROOT, 'scripts', 'boot-perf.mjs')));
   // U8: every net.request response handler listens for stream errors
   for (const f of ['main/proxypool.js', 'main/updater.js', 'main/ipc.js']) {
     const t = fs.readFileSync(path.join(ROOT, f), 'utf8');
