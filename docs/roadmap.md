@@ -139,6 +139,29 @@ The 1.3.0 line is feature-complete and promoted to stable as v1.3.0
   guest and keeps loading (background opens too, browser parity); the
   suspended ones stay asleep until first opened.
 
+## On the beta channel now (the 1.4.1-beta line)
+
+- v1.4.1-beta.8 - the keyboard means the same thing everywhere. The
+  guest key table (the one that answers while focus is inside a web
+  page) now delivers every shortcut the README promises: `Ctrl+Tab`
+  cycles workspaces in MRU order instead of the old tab semantics,
+  Reader view and picture-in-picture answer from inside pages, and
+  `Ctrl+1..9` / `Ctrl+Shift+E` reach pages too. The chrome table stopped
+  contradicting the README: the zoom keys work there and `Ctrl+0` resets
+  zoom instead of jumping to a nonexistent workspace 10. `Ctrl+B` stays
+  deliberately unbound inside pages - the one documented exception.
+- v1.4.1-beta.9 - first paint first. The window is created before the
+  network bring-up runs, so first paint no longer waits behind serial
+  per-workspace proxy application on slow networks; the network stack
+  (proxy pass, netwatch, wake recovery, socket-pool warm-up, traffic
+  meters) comes up behind the paint. A boot-performance probe ships
+  with the repo (`PH_BOOT_TRACE=1` timeline +
+  `node scripts/boot-perf.mjs` median time-to-paint), and five U10
+  tripwires in the uifix suite pin the ordering permanently. Fresh-config
+  time-to-paint is unchanged (~320ms median, within run noise) - the
+  change removes the paint-vs-network dependency, not the typical-case
+  cost.
+
 ## Later
 
 - Nothing currently queued - the next line opens on the beta channel.

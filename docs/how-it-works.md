@@ -57,6 +57,14 @@ point of view, two unrelated browsers on the same screen.
 | `vault.js`, `modals.js` | vault drawer, settings and workspace dialogs |
 | `updates.js` | toast/notification side of the self-updater |
 | `state.js` | snapshot of the main-process state + a small event bus |
+| `switcher.js` | `Ctrl+K` / `Ctrl+P` switcher palettes: open-tab search across all workspaces, and the type-to-filter workspace quick switcher (the keyboard route to tiles past 9) |
+| `cycler.js` | the `Ctrl+Tab` workspace cycler: each press moves the selection over an MRU overlay, the switch commits a beat after you stop (Alt+Tab style) |
+| `history.js` | the per-workspace history manager (`Ctrl+H`): live search, per-entry delete, confirmed range clears |
+| `lock.js` | the PIN lock screen (chrome side) - an opaque cover over names, titles and pages; the main process owns the lock state and the accelerator |
+| `extpanel.js` | the extensions quick panel (`Ctrl+Shift+E` / puzzle button) and the Ad Shield level + per-site menu |
+| `pagefx.js` | page tools: reader view and picture-in-picture, both inject-and-run inside the page being viewed |
+| `providers.js` | the email provider registry the wizard's comparison table renders |
+| `ctxmenu.js`, `toasts.js`, `icons.js`, `fonts.js`, `util.js`, `main.js` | support: the chrome context menu, the toast stack, the SVG icon set, the CJK font kit's chrome side, shared DOM helpers, and the chrome bootstrap that wires the shortcut tables |
 
 The renderer has **no Node access** (`contextIsolation` on, `nodeIntegration`
 off). Everything it does goes through `preload.js`, which exposes a narrow
@@ -106,6 +114,17 @@ the page's CSP):
 Provider mode (signup on an email provider) versus site mode (using the
 workspace identity on any other site) differ only in which values go into
 which slots.
+
+## The built-in extensions
+
+`main/extensions.js` owns the opt-in features that ship inside the app:
+Spell Check, Tracker Shield, Video Speed, Ad Shield (levels + per-site
+pause, visible blocked count) and Google Consent Helper. Each is a page-
+world script injected into guest pages at dom-ready via
+`executeJavaScript` (the same page-world pattern the form engine uses);
+a disabled extension injects
+nothing. Toggles, Ad Shield levels and per-site overrides live in the
+puzzle panel (`Ctrl+Shift+E`, `app/js/extpanel.js`).
 
 ## The internal protocol
 
