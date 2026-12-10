@@ -16,20 +16,48 @@ and the app tells you so in the vault panel and in Settings.
 
 ## What Pigeonhole does not do
 
-- **No telemetry, no analytics, no crash reporting.** The app makes two
-  kinds of network requests of its own: none while you browse - the only
-  traffic is the pages you visit - plus the built-in updater, which calls
-  `api.github.com` once per launch to look for a newer release (and, when
-  one exists, downloads it from GitHub's CDN). Nothing is sent along with
-  the check: no identifier, no usage data, nothing about your workspaces.
+- **No telemetry, no analytics, no crash reporting.** None of the
+  app-level traffic below carries an identifier, usage data or anything
+  about your workspaces - the only traffic you generate while browsing
+  is the pages you visit. The complete list of what else the app asks
+  for: the built-in updater calls `api.github.com` once per launch to
+  look for a newer release (and, when one exists, downloads it from
+  GitHub's CDN); the free proxy pool, when you use it, fetches public
+  proxy lists and verification targets (Cloudflare's `cdn-cgi/trace`)
+  and makes one direct, unproxied country-detection call a day to rank
+  nearby exits; device sync, when you turn it on, announces devices on
+  your LAN so they can find each other. Each of these is opt-in by
+  feature and only runs while that feature is on.
 - **No account, no cloud sync.** Nothing leaves the machine unless you
   use device sync: transfers go straight to another device on your own
   network (or tailnet), sealed with your shared secret, and only after
   you click a Sync button. There is no server in between - the two
   devices talk to each other directly.
-- **No bundled ad-block or script injection.** Pages render with stock
-  Chromium behaviour; the only code Pigeonhole runs in a page is the form
-  fill you trigger (or approve) during onboarding.
+- **No fingerprint spoofing.** Canvas, WebGL and font stacks are left
+  untouched - this is an account organizer, not an anti-detect toolkit
+  (see [roadmap.md](roadmap.md), *Not planned*).
+
+## What runs inside pages
+
+Otherwise, pages render with stock Chromium behaviour - but the app does
+inject a small, deliberate set of code into guest pages, and a privacy
+page should say exactly what:
+
+- **The built-in extensions** (each off by default, toggled individually
+  in the puzzle panel or Settings -> Extensions; injected as page-world
+  scripts at dom-ready): Spell Check, Tracker Shield, Video Speed, Ad
+  Shield (ad blocking with Basic/Standard/Strict levels and per-site
+  pause) and Google Consent Helper. An extension that is switched off
+  injects nothing.
+- **The CJK font kit** (v1.4.0): CSS + bundled Noto font-faces, added as
+  the LAST family of every stack so a healthy system never changes by a
+  pixel - see [how-it-works.md](how-it-works.md), the internal protocol
+  section.
+- **The identity autofill** you trigger or approve during onboarding and
+  login detection (never CAPTCHAs).
+
+Every injected script is plain source in the repo (`main/extensions.js`,
+`main/cjk.js`) - no minified blobs.
 
 ## The vault
 
