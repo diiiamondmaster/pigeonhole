@@ -246,6 +246,30 @@ only reacts to events and offers the two manual entry points.
   `%APPDATA%/Pigeonhole` are disjoint, so an update is a pure file swap of
   the executable tree.
 
+## The release build
+
+`scripts/build-release.mjs` puts the shipped zip together, and nothing
+else makes a release: the stock Electron win32-x64 distribution with
+`electron.exe` renamed **`Pigeonhole.exe`**, the app packed as
+`resources/app.asar`, and the Electron dist's `default_app.asar` +
+`version` file removed. The exe keeps Electron's icon otherwise, so the
+build patches the PE resources in place
+(`scripts/patch-exe-icon.mjs`, via `resedit`): the amber pigeonhole
+icon goes in as the icon group and the `FileVersion`/`ProductVersion`
+stamp is set to the package version — which is also what *Check for
+updates* compares against.
+
+`app.asar` holds exactly the runtime tree: `package.json` (whose
+`main` boots `main/main.js`), `LICENSE`, `preload.js`, `app/` (chrome,
+built-in extension sources and the CJK font kit with its `OFL.txt`),
+`main/`, and the four README screenshots. No `dev/`, `scripts/`,
+`docs/`, `.git` or `node_modules` ride along — the zip is
+extract-and-run. Electron's own license ships as
+`LICENSE.electron.txt` next to Chromium's `LICENSES.chromium.html` in
+the zip root. Verified against a fresh local rebuild on 2026-12-10:
+the rebuilt zip matches the shipped v1.4.1-beta.9 layout exactly in
+composition (145.6 MB).
+
 ## Security posture
 
 - `contextIsolation` everywhere, no Node in any renderer, no `remote`.
