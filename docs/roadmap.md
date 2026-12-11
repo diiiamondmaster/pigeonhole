@@ -160,7 +160,12 @@ The 1.3.0 line is feature-complete and promoted to stable as v1.3.0
   tripwires in the uifix suite pin the ordering permanently. Fresh-config
   time-to-paint is unchanged (~320ms median, within run noise) - the
   change removes the paint-vs-network dependency, not the typical-case
-  cost.
+  cost. The timeline now carries renderer-side marks too (the preload
+  emits `renderer:preload-enter/exit` over IPC when tracing), and the
+  probe reports the split: on the dev sandbox the gap between
+  window-created and first paint is mostly renderer-process spawn
+  (~185ms), with preload execution ~1ms and page fetch+parse+eval
+  ~56ms - so the next boot-time lever is spawn-related, not parsing.
 
 ## Later
 
