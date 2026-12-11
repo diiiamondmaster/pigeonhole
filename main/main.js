@@ -2,7 +2,7 @@
 // One window. Every workspace is an isolated Chromium session (its own partition:
 // cookies, cache, storage). This process owns the store, IPC, menus, downloads,
 // the internal pigeonhole:// protocol and the screenshot harness used in dev.
-const { app, BrowserWindow, protocol, session, shell, nativeTheme } = require('electron');
+const { app, BrowserWindow, protocol, session, shell, nativeTheme, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -345,7 +345,11 @@ function createWindow() {
       spellcheck: true,
       // E2E harness flag: this sandbox's kernel kills sandboxed renderers that
       // enable the webview plugin over http. Not used by the packaged app.
-      ...(process.env.PH_E2E ? { sandbox: false } : {})
+      ...(process.env.PH_E2E ? { sandbox: false } : {}),
+      // boot-phase tracing: forward the flag so the preload adds its own
+      // marks to the [boot] timeline (sandboxed preloads cannot read
+      // process.env, only process.argv). Production never sets PH_BOOT_TRACE.
+      ...(process.env.PH_BOOT_TRACE ? { additionalArguments: ['--ph-boot-trace'] } : {})
     }
   });
 
@@ -382,6 +386,10 @@ function createWindow() {
   // after did-finish-load is always received
   mainWindow.webContents.on('did-finish-load', flushPhEventBacklog);
   mainWindow.webContents.on('did-finish-load', () => bootMark('did-finish-load'));
+  // dom-ready splits the page's HTML+CSS+sync-script eval from the full load
+  // event; together with the preload marks it completes the spawn-vs-parse
+  // split boot-perf.mjs reports
+  mainWindow.webContents.on('dom-ready', () => bootMark('dom-ready'));
 
   mainWindow.on('ready-to-show', () => { bootMark('ready-to-show'); mainWindow.show(); });
   mainWindow.on('closed', () => { mainWindow = null; });
@@ -423,11 +431,24 @@ function createWindow() {
 // is block-buffered, and a SIGKILL from the probe would discard the whole
 // buffer - the trace must survive even a hard kill.
 let bootT0 = null;
-function bootMark(what) {
+// `at` lets a sender attach its own timestamp (the renderer sends Date.now()
+// with its marks) so an ipc round-trip or a busy main loop cannot skew the
+// timeline; without it the mark is stamped on arrival, as before.
+function bootMark(what, at) {
   if (!process.env.PH_BOOT_TRACE) return;
   if (bootT0 === null) bootT0 = Date.now();
-  try { fs.writeSync(2, `[boot] ${what} +${Date.now() - bootT0}ms\n`); } catch { }
+  const t = (typeof at === 'number') ? at : Date.now();
+  try { fs.writeSync(2, `[boot] ${what} +${t - bootT0}ms\n`); } catch { }
 }
+// renderer-side marks (preload.js sends them over IPC only when the trace
+// flag was forwarded through webPreferences.additionalArguments - sandboxed
+// preloads can read process.argv but not the environment). If the renderer
+// somehow marks before the main process did (no origin yet), fall back to
+// stamping on arrival rather than writing a negative offset.
+ipcMain.on('ph-boot-mark', (_e, what, at) => {
+  if (bootT0 === null) bootMark('renderer:' + what);
+  else bootMark('renderer:' + what, at);
+});
 
 app.whenReady().then(async () => {
   bootMark('when-ready-enter');

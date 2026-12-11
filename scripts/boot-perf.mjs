@@ -81,3 +81,22 @@ if (paints.length) {
   console.log('\nNO ready-to-show captured in any run');
   process.exit(1);
 }
+
+// spawn-vs-load split (needs the preload [boot] marks; older builds simply
+// omit it). Uses mark VALUES, not log order, so ipc/event queuing cannot
+// skew the deltas: renderer spawn = window-created -> preload-enter
+// (renderer process spawn + preload entry), preload exec = enter -> exit,
+// page fetch+parse+eval = preload-exit -> did-finish-load.
+const at = (ph, name) => (ph.find(p => p.phase === name) || {}).ms;
+const med2 = (arr) => arr.length ? [...arr].sort((a, b) => a - b)[Math.floor(arr.length / 2)] : null;
+const spawns = [], execs = [], loads = [];
+for (const r of results) {
+  const wc = at(r.phases, 'window-created'), en = at(r.phases, 'renderer:preload-enter'),
+    ex = at(r.phases, 'renderer:preload-exit'), dfl = at(r.phases, 'did-finish-load');
+  if (wc != null && en != null) spawns.push(en - wc);
+  if (en != null && ex != null) execs.push(ex - en);
+  if (ex != null && dfl != null) loads.push(dfl - ex);
+}
+if (spawns.length || loads.length) {
+  console.log(`SPLIT medians: renderer-spawn ${med2(spawns) ?? '-'}ms | preload-exec ${med2(execs) ?? '-'}ms | page fetch+parse+eval ${med2(loads) ?? '-'}ms (over ${Math.max(spawns.length, loads.length)} run(s))`);
+}
