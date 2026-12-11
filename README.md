@@ -293,9 +293,9 @@ process (state store, IPC, sessions, menus, downloads, internal protocol,
 self-updater) lives under `main/`. Two dozen standalone E2E suites live
 in `scripts/` (`test-*.mjs` - wizard/form flows, extensions, theme,
 history, tab-strip integrity, idle suspension, the CJK font kit, proxy
-pool and more; each runs standalone with `node scripts/test-<name>.mjs`
-against a real Electron window - sixteen of them form the standing
-regression gate). Start with
+pool, LAN device sync and more; each runs standalone with
+`node scripts/test-<name>.mjs` against a real Electron window -
+seventeen of them form the standing regression gate). Start with
 [docs/how-it-works.md](docs/how-it-works.md).
 
 ## License

@@ -166,6 +166,13 @@ The 1.3.0 line is feature-complete and promoted to stable as v1.3.0
   window-created and first paint is mostly renderer-process spawn
   (~185ms), with preload execution ~1ms and page fetch+parse+eval
   ~56ms - so the next boot-time lever is spawn-related, not parsing.
+  The LAN sync stack has its own end-to-end suite now
+  (`scripts/test-lansync.mjs`, 27 checks, in the standing regression
+  gate): one live app and two headless peers running the real
+  `main/lansync.js` against stub stores - multicast beacon discovery,
+  explicit + symmetric linking, the sealed directional whole-state push
+  and pull (full replace, not merge), deletion tombstones, and the
+  wrong-passphrase peer that must never pair.
 
 ## Later
 
