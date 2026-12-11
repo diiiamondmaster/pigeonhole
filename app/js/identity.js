@@ -1,13 +1,17 @@
 // Identity integration: watches the active page for login / signup forms,
 // offers one-click fills with the workspace identity, and captures submitted
 // credentials so they can be saved into the workspace vault.
-import { el, qs, originOf, escapeHtml } from './util.js';
+import { el, qs, originOf, escapeHtml, lazy } from './util.js';
 import { icon } from './icons.js';
 import * as S from './state.js';
 import { bus, PH } from './state.js';
 import * as Tabs from './tabs.js';
-import { detectIn, siteFillIn } from './autofill.js';
 import { toast } from './toasts.js';
+
+// Boot-trim (run 30): the autofill engine is needed on the first page poll,
+// not at first paint - loads on first use.
+const detectIn = lazy('./autofill.js', 'detectIn');
+const siteFillIn = lazy('./autofill.js', 'siteFillIn');
 
 let pollTimer = null;
 let ntpTimer = null;

@@ -3,16 +3,21 @@
 // order automatically. Each tile carries a small bar on its right edge: full
 // for the active workspace, and for the others a trail that shrinks and
 // fades one step for every workspace switched through after leaving it.
-import { el, qs, escapeHtml } from './util.js';
+import { el, qs, escapeHtml, lazy } from './util.js';
 import { icon } from './icons.js';
-import { showMenu } from './ctxmenu.js';
 import * as S from './state.js';
 import { bus, PH } from './state.js';
 import * as Tabs from './tabs.js';
-import { openWizard } from './wizard.js';
-import { wsSettingsModal, confirmModal, openModal } from './modals.js';
-import { historyModal } from './history.js';
 import { toast } from './toasts.js';
+
+// Boot-trim (run 30): menus, wizard and dialogs are handler-only here - they
+// load on first use instead of at first paint.
+const showMenu = lazy('./ctxmenu.js', 'showMenu');
+const openWizard = lazy('./wizard.js', 'openWizard');
+const wsSettingsModal = lazy('./modals.js', 'wsSettingsModal');
+const confirmModal = lazy('./modals.js', 'confirmModal');
+const openModal = lazy('./modals.js', 'openModal');
+const historyModal = lazy('./history.js', 'historyModal');
 
 // recency trail: most recently used first. The active workspace sits at the
 // head; the bar of the one you left shrinks and fades one step per later
