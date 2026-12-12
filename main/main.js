@@ -455,7 +455,9 @@ app.whenReady().then(async () => {
   store.load();
   bootMark('store-loaded');
   registerProxyAuthHandler();   // answers proxy auth from the encrypted store
+  bootMark('proxy-auth-ready');
   extensions.init();            // content-script injection + adshield tracking
+  bootMark('extensions-ready');
   cjk.init();                   // CJK font kit: bundled fonts into every guest
   bootMark('extensions-cjk-ready');
 
@@ -464,13 +466,18 @@ app.whenReady().then(async () => {
   if (process.argv.includes('--serve-dev')) serveDevPages();
 
   registerProtocol(store);
+  bootMark('protocol-ready');
   registerIpc(() => mainWindow, sessionForPartition, store, updater);
+  bootMark('ipc-registered');
   initDownloads(() => mainWindow);
+  bootMark('downloads-ready');
   // mail backup capture + the boot-time legacy scan of the Downloads folder
   backups.init((type, payload) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ph-event', { type, payload });
   }, store);
+  bootMark('backups-ready');
   if (!IS_DEV || process.env.PH_MENU !== '0') buildAppMenu(() => mainWindow);
+  bootMark('menu-ready');
   bootMark('ipc-ready');
 
   // make sure every existing workspace session gets download handling,
@@ -485,6 +492,7 @@ app.whenReady().then(async () => {
   };
   sync.init(store, sendEvent, sessionForPartition);
   lansync.init(store, sendEvent, sessionForPartition);
+  bootMark('lansync-ready');
   applock.init(store, sendEvent);
   permissions.init(store, sendEvent);
   applock.startIdleWatch();
