@@ -279,6 +279,15 @@ hides or shows the sidebar while the shell around the page has focus).
   keeps its scroll position across rebuilds - the wheel scrolls it.
   See [CHANGELOG.md](CHANGELOG.md) and [docs/roadmap.md](docs/roadmap.md).
 
+- **v1.4.2 shipped - the beta line promoted to stable.** The keyboard
+  now means the same thing everywhere (every README-advertised shortcut
+  works from inside pages; `Ctrl+0` resets zoom instead of inventing a
+  workspace 10), the self-updater verifies what it downloads before
+  arming it, the reload spin and sidebar expand no longer depend on
+  frame timing, the window paints before the network bring-up, and the
+  chrome's eager import graph is ~45% lighter. See
+  [CHANGELOG.md](CHANGELOG.md) and [docs/roadmap.md](docs/roadmap.md).
+
 ## For developers
 
 ```bash

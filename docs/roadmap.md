@@ -139,7 +139,13 @@ The 1.3.0 line is feature-complete and promoted to stable as v1.3.0
   guest and keeps loading (background opens too, browser parity); the
   suspended ones stay asleep until first opened.
 
-## On the beta channel now (the 1.4.1-beta line)
+## Shipped in v1.4.2 (stable)
+
+The whole promoted line: the keyboard parity fixes (beta.7/beta.8),
+the self-updater download verification (beta.7), the frame-independent
+reload feedback and sidebar width settle (beta.6), first paint first
+with the boot-probe toolbox (beta.9), and the leaner import graph with
+the closed boot-attribution work (post-beta.9).
 
 - v1.4.1-beta.8 - the keyboard means the same thing everywhere. The
   guest key table (the one that answers while focus is inside a web

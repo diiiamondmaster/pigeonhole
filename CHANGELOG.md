@@ -1,5 +1,92 @@
 # Changelog
 
+## 1.4.2 - 2026-12-12 (stable channel)
+
+**The keyboard means the same thing everywhere, the self-updater refuses
+junk, and first paint comes first.** The 1.4.2 line is the beta-channel
+work since v1.4.1 (beta.6 through beta.9, plus the post-beta.9 boot and
+suite hardening), promoted after a quiet soak - the v1.4.1-beta.9
+prerelease rode the Releases page from 2026-12-10 with no issues filed.
+
+### Keyboard parity (beta.7 / beta.8)
+
+- The guest key table - the one that answers while focus is inside a
+  web page - now delivers every shortcut the README promises:
+  `Ctrl+Tab` cycles workspaces in MRU order (in-workspace tab cycling
+  stays on `Ctrl+PageUp/PageDown`), Reader view (`Ctrl+Alt+R`) and
+  picture-in-picture (`Ctrl+Alt+P`) answer from inside pages, and
+  `Ctrl+1..9` / `Ctrl+Shift+E` reach pages too. One key, one meaning,
+  regardless of where focus happens to sit.
+- The chrome table stopped contradicting the README: `Ctrl+0` resets
+  zoom instead of jumping to a nonexistent workspace 10, and the zoom
+  keys answer while the chrome has focus. `Alt+0` keeps jumping to
+  workspace 10. `Ctrl+B` stays deliberately unbound inside pages - the
+  one documented exception (pages keep it for bold).
+- The uifix suite grew a shortcut-parity block (12 checks) that drives
+  the extracted mapShortcut with real input objects, pinning the
+  contract including the `Ctrl+B` exception and the `Ctrl+0` fix.
+
+### The updater verifies what it downloads (beta.7)
+
+Captive portals and broken proxies answer HTTP 200 with an HTML page,
+and a truncated download can still end with a clean stream close - both
+used to be saved, marked pending-update and handed to the quit-time
+installer, which then failed silently after five extract attempts. The
+download is now refused when the body is shorter than the announced
+content-length, when it lacks the zip magic, or when its size does not
+match what the release API reported; pending markers from earlier
+sessions get the same checks on boot and at install time. Rejected
+files are removed from temp and surface as an update-error toast
+instead of a silent failure. The updater E2E suite grew mock endpoints
+for both failure modes (truncation + captive portal) - both must end in
+update-error with no pending marker and no zip left in temp.
+
+### Frame-independent feedback (beta.6 / beta.7)
+
+The reload button's spin was applied on the next rendered frame
+(requestAnimationFrame): Chromium pauses rAF on occluded and
+backgrounded windows, so on exactly the slow/hidden windows the
+feedback exists for, the click could stay invisible. The spin class is
+applied synchronously with a forced-reflow animation restart - click
+feedback no longer depends on frame timing at all. The sidebar's expand
+fit was frame-dependent in the same way: the width re-fit now runs once
+the expand transition has settled, so the sidebar no longer pins a
+stale inline width (239 px measured where the settled tiles need
+184 px).
+
+### First paint first (beta.9)
+
+App boot used to run the whole network bring-up BEFORE creating the
+window: per-workspace proxy application awaited serially, then the
+interface watcher, the socket-pool warm-up and the traffic meters. With
+real proxy workspaces on a real network that is a serial hazard - first
+paint = proxy I/O + renderer load, growing with every workspace routed
+through the pool. The chrome shell never routes through a workspace
+exit and guests only navigate once the user interacts, so
+createWindow() now runs right after the cheap local wiring and the
+network stack comes up behind the paint. A `PH_BOOT_TRACE=1` boot
+timeline (silent in production) and `node scripts/boot-perf.mjs` ship
+with the repo, and U10 tripwires in the uifix suite pin the ordering
+permanently.
+
+### Leaner boot, measured floor (post-beta.9)
+
+The chrome's eager import graph is ~45% smaller, and the whenReady boot
+timeline carries fine-grained per-subsystem marks (store, proxy-auth,
+extensions, cjk, protocol, ipc, downloads, backups, menu, sessions,
+lansync - all silent unless `PH_BOOT_TRACE=1`). The attribution work
+also closed the last boot-perf idea: the measured floor (~300ms median
+time-to-paint) is BrowserWindow construction + renderer spawn + page
+fetch/parse/eval - Chromium-internal costs with no user-space lever.
+
+### Suite
+
+The LAN sync stack has its own end-to-end suite (45 checks: real
+partitions, a real session round-trip through capture/restore, the
+positive add-peer pairing path, device name/port propagation and
+disable() teardown), and the standing regression gate stands at
+seventeen suites / 469 checks, green at the promotion commit.
+
 ## 1.4.1-beta.9 - 2026-12-10 (beta channel)
 
 **First paint first: the window now comes up before the network bring-up,
