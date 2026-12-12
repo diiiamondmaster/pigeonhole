@@ -139,6 +139,65 @@ The 1.3.0 line is feature-complete and promoted to stable as v1.3.0
   guest and keeps loading (background opens too, browser parity); the
   suspended ones stay asleep until first opened.
 
+## On the beta channel now (the 1.4.1-beta line)
+
+- v1.4.1-beta.8 - the keyboard means the same thing everywhere. The
+  guest key table (the one that answers while focus is inside a web
+  page) now delivers every shortcut the README promises: `Ctrl+Tab`
+  cycles workspaces in MRU order instead of the old tab semantics,
+  Reader view and picture-in-picture answer from inside pages, and
+  `Ctrl+1..9` / `Ctrl+Shift+E` reach pages too. The chrome table stopped
+  contradicting the README: the zoom keys work there and `Ctrl+0` resets
+  zoom instead of jumping to a nonexistent workspace 10. `Ctrl+B` stays
+  deliberately unbound inside pages - the one documented exception.
+- v1.4.1-beta.9 - first paint first. The window is created before the
+  network bring-up runs, so first paint no longer waits behind serial
+  per-workspace proxy application on slow networks; the network stack
+  (proxy pass, netwatch, wake recovery, socket-pool warm-up, traffic
+  meters) comes up behind the paint. A boot-performance probe ships
+  with the repo (`PH_BOOT_TRACE=1` timeline +
+  `node scripts/boot-perf.mjs` median time-to-paint), and five U10
+  tripwires in the uifix suite pin the ordering permanently. Fresh-config
+  time-to-paint is unchanged (~320ms median, within run noise) - the
+  change removes the paint-vs-network dependency, not the typical-case
+  cost. The timeline now carries renderer-side marks too (the preload
+  emits `renderer:preload-enter/exit` over IPC when tracing), and the
+  probe reports the split: on the dev sandbox the gap between
+  window-created and first paint is mostly renderer-process spawn
+  (~185ms), with preload execution ~1ms and page fetch+parse+eval
+  ~56ms - so the next boot-time lever is spawn-related, not parsing.
+  The LAN sync stack has its own end-to-end suite now
+  (`scripts/test-lansync.mjs`, 45 checks, in the standing regression
+  gate): one live app and two headless peers running the real
+  `main/lansync.js` against stub stores - multicast beacon discovery,
+  explicit + symmetric linking, the sealed directional whole-state push
+  and pull (full replace, not merge), deletion tombstones, and the
+  wrong-passphrase peer that must never pair. The run-33 extensions
+  exercise the positive add-peer path (a dialed address becomes a card
+  and the shared secret auto-links both sides through the hello), a
+  REAL session round-trip - canned cookies (host-only, dotted-domain,
+  httpOnly) restored into a live electron partition and captured back
+  through the actual captureSession/restoreSession code - device
+  name/port propagation, and disable() teardown.
+- Boot timeline attribution completed and the spawn-overlap hypothesis
+  closed (post-beta.9 work, on the beta branch). The whenReady timeline
+  now carries fine-grained marks (store, proxy-auth, extensions, cjk,
+  protocol, ipc, downloads, backups, menu, sessions, lansync - all
+  silent unless `PH_BOOT_TRACE=1`), and the numbers killed the last
+  boot-perf idea: moving window creation ahead of the protocol/ipc
+  registration so the ~20ms of setup rides inside the renderer spawn
+  window buys nothing (paired, interleaved boots, ten rounds of two:
+  medians within noise of each other, every delta far short of a 25ms
+  win). The mechanism is structural: `protocol.handle` merely triggers
+  the default session's lazy creation (~11ms), which simply moves
+  inside `new BrowserWindow` when the window comes first, and the
+  deferred main-process registration then competes with the very spawn
+  it was supposed to hide behind. The measured floor is BrowserWindow
+  construction (~50ms) + renderer spawn (~190ms) + page fetch+parse+eval
+  (~56ms) ≈ 300ms median - Chromium-internal costs with no user-space
+  lever, so fresh-config time-to-paint stays where beta.9 left it and
+  no beta.10 ships for perf.
+
 ## Later
 
 - Nothing currently queued - the next line opens on the beta channel.

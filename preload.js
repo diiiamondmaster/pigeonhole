@@ -4,6 +4,15 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 const invoke = (channel, ...args) => ipcRenderer.invoke(channel, ...args);
 
+// Boot-phase tracing (diagnostics only - the packaged app stays silent): when
+// the main process boots with PH_BOOT_TRACE=1 it forwards a --ph-boot-trace
+// flag through webPreferences.additionalArguments (a sandboxed preload can
+// read process.argv but not the environment). Marks go back over IPC with the
+// renderer's own Date.now() and land on the main process's [boot] timeline;
+// without the flag this branch never runs and the renderer boots unchanged.
+const phBootTrace = process.argv.includes('--ph-boot-trace');
+if (phBootTrace) { try { ipcRenderer.send('ph-boot-mark', 'preload-enter', Date.now()); } catch { } }
+
 // Events arriving before the chrome subscribes must not be lost: collect at
 // the earliest point (context creation, before page scripts run) and drain
 // into the first subscriber inside onEvent().
@@ -123,3 +132,5 @@ contextBridge.exposeInMainWorld('pigeonhole', {
   },
   dev: { ready: () => invoke('ph:dev-ready') }
 });
+
+if (phBootTrace) { try { ipcRenderer.send('ph-boot-mark', 'preload-exit', Date.now()); } catch { } }

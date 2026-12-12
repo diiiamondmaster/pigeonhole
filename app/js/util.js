@@ -121,3 +121,8 @@ export async function copyText(text, what = 'Copied') {
     return true;
   }
 }
+
+// Boot-trim helper: load a handler-only module on first use instead of at
+// boot. Each bound name is a function whose first call imports the module
+// (later calls reuse the cached module) - same signature, same returns.
+export const lazy = (mod, name) => (...args) => import(mod).then(m => m[name](...args));

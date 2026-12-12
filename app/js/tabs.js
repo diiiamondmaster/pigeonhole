@@ -3,12 +3,14 @@
 // so cookies, cache and storage never leak between workspaces. Tabs of inactive
 // workspaces survive (elements stay alive, hidden), but after an app restart
 // webviews are re-attached lazily - only when their workspace is first opened.
-import { el, qs, debounce, originOf } from './util.js';
+import { el, qs, debounce, originOf, lazy } from './util.js';
 import { icon } from './icons.js';
 import * as S from './state.js';
 import { bus, PH } from './state.js';
-import { showMenu } from './ctxmenu.js';
 import { toast } from './toasts.js';
+
+// Boot-trim (run 30): the tab context menu loads on first use.
+const showMenu = lazy('./ctxmenu.js', 'showMenu');
 
 const NTP = (wsId) => `pigeonhole://newtab?ws=${wsId}`;
 

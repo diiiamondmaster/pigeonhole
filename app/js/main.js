@@ -1,6 +1,6 @@
 // Chrome bootstrap: loads state, wires the top bar / status bar / shortcuts
 // and routes events from the main process (menu actions, new tabs, downloads).
-import { el, qs, escapeHtml } from './util.js';
+import { el, qs, escapeHtml, lazy } from './util.js';
 import { icon } from './icons.js';
 import * as S from './state.js';
 import { bus, PH } from './state.js';
@@ -9,18 +9,29 @@ import { initSidebar, renderSidebar, applyCollapsed, newWorkspace } from './side
 import { initToolbar, syncAddr, syncNav, toggleFind } from './toolbar.js';
 import { initIdentity, syncFillBtn } from './identity.js';
 import { initVault, openVault, closeVault } from './vault.js';
-import { settingsModal, wsSettingsModal } from './modals.js';
-import { historyModal } from './history.js';
 import { toast, downloadToast } from './toasts.js';
-import { closeWizard } from './wizard.js';
+import { openSwitcher, openWsSwitcher } from './switcher.js';
 import { handleUpdateEvent, checkUpdates } from './updates.js';
 import { initExtPanel, toggleExtPanel, updateAdsBadge, openShieldMenu } from './extpanel.js';
-import { showMenu } from './ctxmenu.js';
-import { openSwitcher, openWsSwitcher } from './switcher.js';
-import { cycleWorkspace } from './cycler.js';
-import { readerToggle, pipToggle } from './pagefx.js';
 import { initLock, setLocked } from './lock.js';
 import { initFonts } from './fonts.js';
+
+// Boot-trim (run 30): dialogs and menus are handler-only code - none of it is
+// needed for first paint, so each loads on first use instead of eagerly (the
+// dead `closeWizard` eager import - present since the first chrome commit -
+// went out with it). The bindings below keep every existing call site
+// untouched. EXCEPTIONS kept eager: the switcher (its palette must open
+// synchronously inside the key dispatch - the suite pins `dispatch; overlay
+// must exist in the same task`) and the update notifier (the updater E2E
+// pins the __upd mirror event order, which an import round-trip can
+// reorder during the first download burst).
+const settingsModal = lazy('./modals.js', 'settingsModal');
+const wsSettingsModal = lazy('./modals.js', 'wsSettingsModal');
+const historyModal = lazy('./history.js', 'historyModal');
+const showMenu = lazy('./ctxmenu.js', 'showMenu');
+const cycleWorkspace = lazy('./cycler.js', 'cycleWorkspace');
+const readerToggle = lazy('./pagefx.js', 'readerToggle');
+const pipToggle = lazy('./pagefx.js', 'pipToggle');
 
 let APP_INFO = { version: '1.0.0' };
 let ADS_BLOCKED = 0;
@@ -485,8 +496,13 @@ function onChromeKey(e) {
   else if (a && !c && k === 'arrowleft') { e.preventDefault(); runAction('back'); }
   else if (a && !c && k === 'arrowright') { e.preventDefault(); runAction('forward'); }
   else if (a && !c && k === 'home') { e.preventDefault(); runAction('home'); }
-  // Ctrl+1..9 jumps to that workspace tile (Alt+N keeps working)
-  else if (c && !a && !s && /^[0-9]$/.test(k)) { e.preventDefault(); runAction('ws-switch', { n: k === '0' ? 10 : Number(k) }); }
+  else if (c && !a && (k === '+' || k === '=')) { e.preventDefault(); runAction('zoom-in'); }
+  else if (c && !a && k === '-') { e.preventDefault(); runAction('zoom-out'); }
+  else if (c && !a && k === '0') { e.preventDefault(); runAction('zoom-reset'); }
+  // Ctrl+1..9 jumps to that workspace tile (Alt+N keeps working); Ctrl+0 is
+  // zoom-reset above (README table) - the old [0-9] regex sent it to a
+  // workspace 10 that no tile advertises
+  else if (c && !a && !s && /^[1-9]$/.test(k)) { e.preventDefault(); runAction('ws-switch', { n: Number(k) }); }
   else if (a && !c && /^[0-9]$/.test(k)) { e.preventDefault(); runAction('ws-switch', { n: k === '0' ? 10 : Number(k) }); }
   else if (c && e.altKey && k === 'r') { e.preventDefault(); runAction('reader'); }
   else if (c && e.altKey && k === 'p') { e.preventDefault(); runAction('pip'); }

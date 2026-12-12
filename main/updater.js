@@ -54,6 +54,21 @@ function isNewer(a, b) {
 }
 const psq = (s) => String(s).replace(/'/g, "''");   // powershell single-quote escape
 
+// zip magic: every release asset is a zip. Captive portals and broken
+// proxies happily answer HTTP 200 with an HTML page, and a truncated
+// download can still end with a clean stream 'end' - so anything that is
+// about to be armed for install must at least LOOK like a zip.
+const ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);   // "PK\x03\x04"
+function looksLikeZip(file) {
+  try {
+    const fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(4);
+    const n = fs.readSync(fd, buf, 0, 4, 0);
+    fs.closeSync(fd);
+    return n === 4 && buf.equals(ZIP_MAGIC);
+  } catch { return false; }
+}
+
 function get(url, headers = {}) {
   return new Promise((resolve, reject) => {
     const req = net.request({ url });
@@ -101,7 +116,12 @@ function downloadFile(url, dest, onProgress) {
       // same guarantee as get(): an unlistened stream error is a dialog
       res.on('error', (e) => bail(e));
       res.on('aborted', () => bail(new Error('Download interrupted')));
-      res.on('end', () => out.end(() => { if (!done) { done = true; resolve({ bytes: received }); } }));
+      res.on('end', () => out.end(() => {
+        // a body shorter than the announced content-length is a truncated
+        // download: refuse it, never arm a half zip for install
+        if (total && received !== total) return bail(new Error(`Download truncated: got ${received} of ${total} bytes`));
+        if (!done) { done = true; resolve({ bytes: received }); }
+      }));
     });
     req.on('error', bail);
     req.end();
@@ -202,10 +222,19 @@ function createUpdater(send, hooks = {}) {
     try {
       send('update-download-progress', { pct: 0 });
       await downloadFile(st.assetUrl, dest, (pct) => send('update-download-progress', { pct }));
+      // hardening: the bytes are on disk but not yet trusted. A zip-magic and
+      // an API-size check catch captive portals, proxy junk and truncation
+      // BEFORE anything is armed for install.
+      if (!looksLikeZip(dest)) throw new Error('The downloaded file is not a zip - a proxy or portal may have interfered');
+      if (st.size > 0) {
+        const got = fs.statSync(dest).size;
+        if (got !== st.size) throw new Error(`Download size mismatch: got ${got} bytes, expected ${st.size}`);
+      }
       st.zipPath = dest; st.phase = 'ready';
       fs.writeFileSync(pendingFile(), JSON.stringify({ zip: dest, version: st.latest, size: st.size, at: Date.now(), downgrade: !!st.isDowngrade }), 'utf8');
       send('update-ready', { current: st.current, latest: st.latest, size: st.size });
     } catch (e) {
+      try { fs.rmSync(dest, { force: true }); } catch { }   // never keep a rejected download
       st.phase = 'idle'; st.error = e.message;
       send('update-error', { message: e.message });
     }
@@ -219,7 +248,7 @@ function createUpdater(send, hooks = {}) {
     if (!zip || !fs.existsSync(zip)) {
       try {
         const p = JSON.parse(fs.readFileSync(pendingFile(), 'utf8'));
-        if (p.zip && fs.existsSync(p.zip)) { zip = p.zip; st.latest = st.latest || p.version; }
+        if (p.zip && fs.existsSync(p.zip) && looksLikeZip(p.zip)) { zip = p.zip; st.latest = st.latest || p.version; }
       } catch { }
     }
     if (!zip) return { ok: false, error: 'No update has been downloaded yet' };
@@ -242,8 +271,11 @@ function createUpdater(send, hooks = {}) {
     try {
       if (!fs.existsSync(pendingFile())) return;
       const p = JSON.parse(fs.readFileSync(pendingFile(), 'utf8'));
-      if (!p.zip || !fs.existsSync(p.zip) || (!isNewer(p.version, st.current) && !p.downgrade)) {
-        fs.rmSync(pendingFile(), { force: true });   // already applied or zip gone
+      const badFile = !p.zip || !fs.existsSync(p.zip)
+        || !looksLikeZip(p.zip)
+        || (Number.isFinite(p.size) && p.size > 0 && (() => { try { return fs.statSync(p.zip).size !== p.size; } catch { return true; } })());
+      if (badFile || (!isNewer(p.version, st.current) && !p.downgrade)) {
+        fs.rmSync(pendingFile(), { force: true });   // already applied, zip gone, or not a zip we trust
         return;
       }
       st.zipPath = p.zip; st.latest = p.version; st.size = p.size || 0; st.hasUpdate = true; st.phase = 'ready';

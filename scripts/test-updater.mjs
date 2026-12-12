@@ -32,6 +32,9 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 // ---- mock GitHub API + asset server ----
 const ZIP_BYTES = Buffer.alloc(3 * 1024 * 1024);
 for (let i = 0; i < ZIP_BYTES.length; i++) ZIP_BYTES[i] = (i * 31 + 7) & 0xff; // incompressible
+// the updater now verifies the zip magic before arming anything - the mock
+// asset must look like a real zip at the head (size is asserted unchanged)
+ZIP_BYTES[0] = 0x50; ZIP_BYTES[1] = 0x4b; ZIP_BYTES[2] = 0x03; ZIP_BYTES[3] = 0x04;
 const api = http.createServer((req, res) => {
   const route = (req.url || '').split('?')[0];
   if (route === '/api/new') {
@@ -62,6 +65,30 @@ const api = http.createServer((req, res) => {
     res.setHeader('content-length', String(ZIP_BYTES.length));
     res.setHeader('content-type', 'application/zip');
     res.end(ZIP_BYTES);
+  } else if (route === '/zip-trunc') {
+    // simulates a truncated download: announces the FULL length, sends half
+    res.setHeader('content-length', String(ZIP_BYTES.length));
+    res.setHeader('content-type', 'application/zip');
+    res.end(ZIP_BYTES.subarray(0, ZIP_BYTES.length / 2));
+  } else if (route === '/zip-garbage') {
+    // simulates a captive portal: HTTP 200 + self-consistent content-length,
+    // but the body is an HTML page, not a zip
+    const junk = Buffer.from('<html><body>captive portal</body></html>');
+    res.setHeader('content-length', String(junk.length));
+    res.setHeader('content-type', 'text/html');
+    res.end(junk);
+  } else if (route === '/api/trunc') {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({
+      tag_name: 'v9.9.9', body: 'truncated asset',
+      assets: [{ name: 'Pigeonhole-9.9.9-win-x64.zip', size: ZIP_BYTES.length, browser_download_url: `http://127.0.0.1:${API_PORT}/zip-trunc` }]
+    }));
+  } else if (route === '/api/garbage') {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({
+      tag_name: 'v9.9.9', body: 'garbage asset',
+      assets: [{ name: 'Pigeonhole-9.9.9-win-x64.zip', size: 40, browser_download_url: `http://127.0.0.1:${API_PORT}/zip-garbage` }]
+    }));
   } else { res.statusCode = 404; res.end('nf'); }
 });
 
@@ -177,7 +204,8 @@ async function main() {
     fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
     fs.mkdirSync(CFG + '/Pigeonhole', { recursive: true });
     const fakeZip = path.join(os.tmpdir(), 'pigeonhole-fake-9.8.0.zip');
-    fs.writeFileSync(fakeZip, 'fakezip');
+    // hardening: reconcile only trusts files that at least look like a zip
+    fs.writeFileSync(fakeZip, Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(3)]));
     fs.writeFileSync(PENDING, JSON.stringify({ zip: fakeZip, version: '9.8.0', size: 7 }));
     const { browser, page, elec } = await bootApp('/api/old');
     await page.waitForTimeout(3000);
@@ -245,6 +273,50 @@ async function main() {
     // SIGKILL + wait for the exit event before the next boot.
     await new Promise(r => { elec.once('exit', r); setTimeout(r, 8000); });
     try { await browser.close(); } catch { }
+    await sleep(800);
+  }
+
+  console.log('\n== U6. hardening: truncated / garbage downloads are refused ==');
+  {
+    const waitEv = async (page2, type, ms = 20000) => {
+      const t0 = Date.now();
+      while (Date.now() - t0 < ms) {
+        const got = await page2.evaluate(t => (window.__upd || []).some(e => e.type === t), type);
+        if (got) return true;
+        await sleep(400);
+      }
+      return false;
+    };
+    const zip = path.join(os.tmpdir(), 'pigeonhole-Pigeonhole-9.9.9-win-x64.zip');
+
+    console.log('\n-- U6a. content-length mismatch (truncation) --');
+    fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+    try { fs.rmSync(zip, { force: true }); } catch { }
+    const a = await bootApp('/api/trunc');
+    check('truncated: update-available fires', await waitEv(a.page, 'update-available'));
+    check('truncated: update-error fires instead of ready', await waitEv(a.page, 'update-error'));
+    const aReady = await a.page.evaluate(() => (window.__upd || []).some(e => e.type === 'update-ready'));
+    check('truncated: never reaches update-ready', aReady === false);
+    check('truncated: no pending marker written', !fs.existsSync(PENDING));
+    check('truncated: rejected zip removed from temp', !fs.existsSync(zip));
+    a.elec.kill('SIGKILL');
+    await new Promise(r => { a.elec.once('exit', r); setTimeout(r, 8000); });
+    try { await a.browser.close(); } catch { }
+    await sleep(800);
+
+    console.log('\n-- U6b. HTTP 200 with an HTML body (captive portal) --');
+    fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+    try { fs.rmSync(zip, { force: true }); } catch { }
+    const b = await bootApp('/api/garbage');
+    check('garbage: update-available fires', await waitEv(b.page, 'update-available'));
+    check('garbage: update-error fires instead of ready', await waitEv(b.page, 'update-error'));
+    const bReady = await b.page.evaluate(() => (window.__upd || []).some(e => e.type === 'update-ready'));
+    check('garbage: never reaches update-ready', bReady === false);
+    check('garbage: no pending marker written', !fs.existsSync(PENDING));
+    check('garbage: rejected file removed from temp', !fs.existsSync(zip));
+    b.elec.kill('SIGKILL');
+    await new Promise(r => { b.elec.once('exit', r); setTimeout(r, 8000); });
+    try { await b.browser.close(); } catch { }
     await sleep(800);
   }
 

@@ -2,7 +2,7 @@
 // One window. Every workspace is an isolated Chromium session (its own partition:
 // cookies, cache, storage). This process owns the store, IPC, menus, downloads,
 // the internal pigeonhole:// protocol and the screenshot harness used in dev.
-const { app, BrowserWindow, protocol, session, shell, nativeTheme } = require('electron');
+const { app, BrowserWindow, protocol, session, shell, nativeTheme, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -281,6 +281,10 @@ function mapShortcut(input) {
   if (c && s && !a && k === 'l') return { action: 'lock' };
   // hard reload (bypass cache) - Chrome parity for the reload system
   if (c && s && !a && k === 'r') return { action: 'hard-reload' };
+  // extensions panel - same reach as the chrome table (the README promises
+  // every advertised shortcut works inside pages; this one ships unadvertised
+  // but the chrome side answers it, so pages answer it too)
+  if (c && s && !a && k === 'e') return { action: 'ext-panel' };
   if (c && !a && k === 't') return { action: 'new-tab' };
   if (c && !a && k === 'w') return { action: 'close-tab' };
   if (c && !a && k === 'l') return { action: 'focus-address' };
@@ -296,10 +300,20 @@ function mapShortcut(input) {
   if (c && !a && k === 'h') return { action: 'history' };
   if (c && a && k === 'i') return { action: 'devtools-guest' };
   if (c && s && k === 'i') return { action: 'devtools' };
-  if (c && !a && k === 'tab') return { action: s ? 'prev-tab' : 'next-tab' };
+  // page tools - README lists Ctrl+Alt+R / Ctrl+Alt+P under "works inside a
+  // web page too"; until now they only answered while the chrome had focus
+  if (c && a && !s && k === 'r') return { action: 'reader' };
+  if (c && a && !s && k === 'p') return { action: 'pip' };
+  // beta.7 moved the chrome's Ctrl+Tab to workspace cycling (MRU); the guest
+  // table kept the pre-beta.7 tab semantics - pressing the same key in a page
+  // cycled tabs instead. One key, one meaning everywhere: workspaces.
+  if (c && !a && k === 'tab') return { action: s ? 'cycle-ws-back' : 'cycle-ws' };
   // README-shortcuts parity: in-workspace tab cycling is Ctrl+PageUp/PageDown
   if (c && !a && k === 'pageup') return { action: 'prev-tab' };
   if (c && !a && k === 'pagedown') return { action: 'next-tab' };
+  // README-shortcuts parity: Ctrl+1..9 jumps to that workspace tile (the
+  // chrome table answers it; inside pages only Alt+N used to answer)
+  if (c && !a && !s && /^[1-9]$/.test(k)) return { action: 'ws-switch', n: Number(k) };
   if (c && !a && k === '0') return { action: 'zoom-reset' };
   if (c && !a && (k === '+' || k === '=')) return { action: 'zoom-in' };
   if (c && !a && k === '-') return { action: 'zoom-out' };
@@ -331,7 +345,11 @@ function createWindow() {
       spellcheck: true,
       // E2E harness flag: this sandbox's kernel kills sandboxed renderers that
       // enable the webview plugin over http. Not used by the packaged app.
-      ...(process.env.PH_E2E ? { sandbox: false } : {})
+      ...(process.env.PH_E2E ? { sandbox: false } : {}),
+      // boot-phase tracing: forward the flag so the preload adds its own
+      // marks to the [boot] timeline (sandboxed preloads cannot read
+      // process.env, only process.argv). Production never sets PH_BOOT_TRACE.
+      ...(process.env.PH_BOOT_TRACE ? { additionalArguments: ['--ph-boot-trace'] } : {})
     }
   });
 
@@ -367,8 +385,13 @@ function createWindow() {
   // the preload listener is installed before page scripts run, so a replay
   // after did-finish-load is always received
   mainWindow.webContents.on('did-finish-load', flushPhEventBacklog);
+  mainWindow.webContents.on('did-finish-load', () => bootMark('did-finish-load'));
+  // dom-ready splits the page's HTML+CSS+sync-script eval from the full load
+  // event; together with the preload marks it completes the spawn-vs-parse
+  // split boot-perf.mjs reports
+  mainWindow.webContents.on('dom-ready', () => bootMark('dom-ready'));
 
-  mainWindow.on('ready-to-show', () => mainWindow.show());
+  mainWindow.on('ready-to-show', () => { bootMark('ready-to-show'); mainWindow.show(); });
   mainWindow.on('closed', () => { mainWindow = null; });
   // optional app-lock policy: locking when the window is minimized
   mainWindow.on('minimize', () => { if (applock.isLocked().lockOnMinimize) applock.lock(); });
@@ -401,29 +424,66 @@ function createWindow() {
 }
 
 // ---- app lifecycle ----
+// boot-phase timeline for scripts/boot-perf.mjs - completely silent unless
+// PH_BOOT_TRACE is set (production ships no trace output); the first call
+// sets the clock origin, so every mark reads as +ms since app-boot entry.
+// Written synchronously to fd 2 on purpose: console.log to a redirected fd
+// is block-buffered, and a SIGKILL from the probe would discard the whole
+// buffer - the trace must survive even a hard kill.
+let bootT0 = null;
+// `at` lets a sender attach its own timestamp (the renderer sends Date.now()
+// with its marks) so an ipc round-trip or a busy main loop cannot skew the
+// timeline; without it the mark is stamped on arrival, as before.
+function bootMark(what, at) {
+  if (!process.env.PH_BOOT_TRACE) return;
+  if (bootT0 === null) bootT0 = Date.now();
+  const t = (typeof at === 'number') ? at : Date.now();
+  try { fs.writeSync(2, `[boot] ${what} +${t - bootT0}ms\n`); } catch { }
+}
+// renderer-side marks (preload.js sends them over IPC only when the trace
+// flag was forwarded through webPreferences.additionalArguments - sandboxed
+// preloads can read process.argv but not the environment). If the renderer
+// somehow marks before the main process did (no origin yet), fall back to
+// stamping on arrival rather than writing a negative offset.
+ipcMain.on('ph-boot-mark', (_e, what, at) => {
+  if (bootT0 === null) bootMark('renderer:' + what);
+  else bootMark('renderer:' + what, at);
+});
+
 app.whenReady().then(async () => {
+  bootMark('when-ready-enter');
   store.load();
+  bootMark('store-loaded');
   registerProxyAuthHandler();   // answers proxy auth from the encrypted store
+  bootMark('proxy-auth-ready');
   extensions.init();            // content-script injection + adshield tracking
+  bootMark('extensions-ready');
   cjk.init();                   // CJK font kit: bundled fonts into every guest
+  bootMark('extensions-cjk-ready');
 
   if (process.argv.includes('--demo')) seedDemo();
 
   if (process.argv.includes('--serve-dev')) serveDevPages();
 
   registerProtocol(store);
+  bootMark('protocol-ready');
   registerIpc(() => mainWindow, sessionForPartition, store, updater);
+  bootMark('ipc-registered');
   initDownloads(() => mainWindow);
+  bootMark('downloads-ready');
   // mail backup capture + the boot-time legacy scan of the Downloads folder
   backups.init((type, payload) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ph-event', { type, payload });
   }, store);
+  bootMark('backups-ready');
   if (!IS_DEV || process.env.PH_MENU !== '0') buildAppMenu(() => mainWindow);
+  bootMark('menu-ready');
+  bootMark('ipc-ready');
 
   // make sure every existing workspace session gets download handling,
   // extension wiring and its own proxy route
   for (const w of store.state.workspaces) sessionForPartition('persist:' + w.id);
-  await applyAllProxies(sessionForPartition);
+  bootMark('sessions-created');
 
   // beta.8: LAN sync (sealed bundles over the local network / Tailscale),
   // the app lock, and per-workspace traffic meters
@@ -432,10 +492,25 @@ app.whenReady().then(async () => {
   };
   sync.init(store, sendEvent, sessionForPartition);
   lansync.init(store, sendEvent, sessionForPartition);
+  bootMark('lansync-ready');
   applock.init(store, sendEvent);
   permissions.init(store, sendEvent);
   applock.startIdleWatch();
+  bootMark('chrome-support-ready');
+
+  // FIRST PAINT FIRST (beta.9): the window used to wait for the whole
+  // network bring-up below - per-workspace proxy application, the interface
+  // watcher, the socket-pool warm-up and the traffic meters. None of it is
+  // needed to show the chrome: the shell never routes through a workspace
+  // exit, and guests only navigate once the user interacts (well after the
+  // proxy pass below completes). The window now paints while the network
+  // stack comes up behind it.
+  createWindow();
+  bootMark('window-created');
+
   if (!process.env.PH_NO_TRAFFIC) traffic.attach(sessionForPartition, store);
+  await applyAllProxies(sessionForPartition);
+  bootMark('proxies-applied');
 
   // beta.8 Tailscale fix: watch the interface list. A VPN/Tailscale adapter
   // appearing (or vanishing) mid-session leaves every workspace session with
@@ -509,17 +584,19 @@ app.whenReady().then(async () => {
     powerMonitor.on('unlock-screen', () => { if (sleptSinceRecover) wakeRecover('unlock-screen'); });
   } catch (e) { console.error('[wake] powerMonitor unavailable:', e.message); }
 
+  bootMark('network-watchers-ready');
+
   // free proxy pool: load the cached verified exits and warm/refresh as needed
   pool.init();
   // one-time upgrade: existing never-configured workspaces get pool exits
   pool.migrate().catch(() => { });
-
-  createWindow();
+  bootMark('pool-ready');
 
   // self-update: re-arm a pending download (the chrome needs a moment to
   // attach its listeners), then check GitHub in the background
   setTimeout(() => updater.reconcilePending(), 2500);
   setTimeout(() => updater.autoCheck(), Number(process.env.PH_UPDATE_DELAY) || 6000);
+  bootMark('boot-complete');
 });
 
 app.on('window-all-closed', () => {

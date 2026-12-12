@@ -4,14 +4,16 @@
 //     and the session blocked-ad count
 //   - shield button: a compact Ad Shield menu (levels + per-site + count)
 // Also owns the blocked-ad badge on the shield button.
-import { el, qs, originOf, hostOf } from './util.js';
+import { el, qs, originOf, hostOf, lazy } from './util.js';
 import { icon } from './icons.js';
 import * as S from './state.js';
 import { bus, PH } from './state.js';
 import * as Tabs from './tabs.js';
-import { showMenu } from './ctxmenu.js';
-import { settingsModal } from './modals.js';
 import { toast } from './toasts.js';
+
+// Boot-trim (run 30): context menus and the settings dialog load on first use.
+const showMenu = lazy('./ctxmenu.js', 'showMenu');
+const settingsModal = lazy('./modals.js', 'settingsModal');
 
 const EXT_ICONS = { spellcheck: 'wand', trackershield: 'shield', videospeed: 'speed', adshield: 'shieldCheck' };
 const SHORT = {

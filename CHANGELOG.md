@@ -1,5 +1,117 @@
 # Changelog
 
+## 1.4.1-beta.9 - 2026-12-10 (beta channel)
+
+**First paint first: the window now comes up before the network bring-up,
+and a boot-performance probe ships with the repo.**
+
+- **The window paints while the network stack comes up.** App boot used
+  to run the whole network bring-up BEFORE creating the window:
+  per-workspace proxy application awaited serially, then the interface
+  watcher, the socket-pool warm-up and the traffic meters. With real
+  proxy workspaces on a real network that is a serial hazard - first
+  paint = proxy I/O + renderer load, growing with every workspace
+  routed through the pool. The chrome shell never routes through a
+  workspace exit and guests only navigate once the user interacts, so
+  createWindow() now runs right after the cheap local wiring and the
+  network stack comes up behind the paint.
+- **Measured, not guessed.** A new env-gated boot timeline
+  (PH_BOOT_TRACE=1 - silent in production) prints a per-phase trace,
+  and scripts/boot-perf.mjs boots the app with it and reports a median
+  time-to-paint. Fresh-config numbers: main-process boot complete at
+  ~60ms, median time-to-paint ~320ms before and after the reorder
+  (within run noise) - the change removes the paint-vs-network
+  dependency, not the typical-case cost. The trace writes synchronously
+  to fd 2 so a hard kill cannot lose it.
+- **U10 tripwires** in the uifix suite pin the ordering permanently:
+  createWindow() must precede the proxy bring-up, the trace must be
+  env-gated, fd-2 synchronous, and the ready-to-show mark must exist.
+  uifix: 35 -> 40 checks; the full gate - sixteen suites, 424 checks -
+  is green before and after.
+
+## 1.4.1-beta.8 - 2026-12-09 (beta channel)
+
+**The keyboard now means the same thing everywhere: the guest key table
+answers every shortcut the README promises, and the chrome table stops
+contradicting it.**
+
+- **Ctrl+Tab cycles workspaces inside pages too.** beta.7 moved the
+  chrome's Ctrl+Tab to workspace cycling (MRU), but the guest table -
+  the one that answers while focus is inside a web page - kept the old
+  tab-cycling semantics. The same key cycled tabs or workspaces
+  depending on where focus happened to sit. One key, one meaning:
+  workspaces on both sides; in-workspace tab cycling stays on
+  Ctrl+PageUp/PageDown.
+- **Reader view and picture-in-picture now work inside pages.** The
+  README lists Ctrl+Alt+R / Ctrl+Alt+P under page tools and promises
+  "every shortcut above also works while focus is inside a web page" -
+  both only answered while the chrome had focus.
+- **Ctrl+1..9 jumps to workspace tiles from inside pages.** Only Alt+N
+  answered there before; the chrome side answered Ctrl too.
+- **Ctrl+Shift+E (extensions panel) reaches pages** alongside its
+  chrome-side twin. Ctrl+B stays deliberately unbound inside pages -
+  the one documented exception (pages keep it for bold).
+- **The chrome table answers the zoom keys, and Ctrl+0 stops inventing
+  a workspace.** Ctrl+0 was routed to "workspace 10" by a [0-9] digit
+  rule - a tile that does not exist, contradicting the README's zoom
+  row. Ctrl+0 now resets zoom; Ctrl+= / Ctrl+- work while the chrome
+  has focus; Alt+0 keeps jumping to workspace 10.
+- **U9 shortcut-parity block in the uifix suite**: mapShortcut is
+  extracted from main/main.js and driven with real input objects - 12
+  checks pin the parity contract (including the Ctrl+B exception and
+  the Ctrl+0 fix). uifix suite: 23 -> 35 checks; the full gate - sixteen
+  suites, 419 checks - is green before and after.
+
+## 1.4.1-beta.7 - 2026-12-09 (beta channel)
+
+**Two trust-and-feedback fixes: the sidebar now expands to the width it
+actually needs, and the self-updater refuses junk before it can install
+it.**
+
+- **Sidebar expand no longer pins a stale width.** Expanding from
+  collapsed animates the width over 0.16 s while the workspace tiles
+  re-wrap DURING the animation; the fit routine measured that mid-flight
+  layout and could pin a wrong inline width (observed 239 px where the
+  settled tiles need 184 px). The sidebar then stayed too wide until the
+  next resize. A settle re-fit now runs once the width transition has
+  finished. Caught by the rebuilt e2e-v105 gate run going red on the
+  shipped beta.6 tree.
+- **The updater verifies downloads before arming them.** Captive portals
+  and broken proxies answer HTTP 200 with an HTML page, and a truncated
+  download can still end with a clean stream close - both used to be
+  saved, marked pending-update and handed to the quit-time installer,
+  which then failed silently after five extract attempts. The download
+  is now refused (a) when the body is shorter than the announced
+  content-length, (b) when it lacks the zip magic, (c) when its size
+  does not match what the release API reported; pending markers from
+  earlier sessions get the same checks on boot and at install time.
+  Rejected files are removed from temp and surface as an update-error
+  toast instead of a silent failure.
+- **Updater E2E grows U6** (truncation + captive-portal mock endpoints):
+  both must end in update-error with no pending marker and no zip left
+  in temp. Updater suite: 18 -> 28 checks; the full gate - sixteen
+  suites, 407 checks - is green before and after.
+
+## 1.4.1-beta.6 - 2026-12-09 (beta channel)
+
+**The reload feedback is frame-independent.** The reload button's spin
+was applied on the next rendered frame (requestAnimationFrame): Chromium
+pauses rAF on occluded and backgrounded windows, so on exactly the
+slow/hidden windows the feedback exists for, the click could stay
+invisible - "the reload button does not work" again, the very complaint
+the spin was built to answer.
+
+- **The spin class is applied synchronously** and the animation
+  restarts with a forced reflow: click feedback no longer depends on
+  frame timing at all.
+- **Caught by the gate:** the uifix suite's click-feedback check (U4)
+  reads the button state in the same tick as the click - exactly the
+  no-frame condition - and went red on this build before the fix.
+
+Verified against the running app: the full gate - sixteen suites, 397
+checks, green - before and after the fix. The README roadmap now also
+carries the v1.4.1 stable milestone.
+
 ## 1.4.1 - 2026-12-08 (stable channel)
 
 **A quieter tab strip and honest memory use.** The 1.4.1 line is five

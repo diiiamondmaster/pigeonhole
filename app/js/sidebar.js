@@ -3,16 +3,21 @@
 // order automatically. Each tile carries a small bar on its right edge: full
 // for the active workspace, and for the others a trail that shrinks and
 // fades one step for every workspace switched through after leaving it.
-import { el, qs, escapeHtml } from './util.js';
+import { el, qs, escapeHtml, lazy } from './util.js';
 import { icon } from './icons.js';
-import { showMenu } from './ctxmenu.js';
 import * as S from './state.js';
 import { bus, PH } from './state.js';
 import * as Tabs from './tabs.js';
-import { openWizard } from './wizard.js';
-import { wsSettingsModal, confirmModal, openModal } from './modals.js';
-import { historyModal } from './history.js';
 import { toast } from './toasts.js';
+
+// Boot-trim (run 30): menus, wizard and dialogs are handler-only here - they
+// load on first use instead of at first paint.
+const showMenu = lazy('./ctxmenu.js', 'showMenu');
+const openWizard = lazy('./wizard.js', 'openWizard');
+const wsSettingsModal = lazy('./modals.js', 'wsSettingsModal');
+const confirmModal = lazy('./modals.js', 'confirmModal');
+const openModal = lazy('./modals.js', 'openModal');
+const historyModal = lazy('./history.js', 'historyModal');
 
 // recency trail: most recently used first. The active workspace sits at the
 // head; the bar of the one you left shrinks and fades one step per later
@@ -541,14 +546,20 @@ export function applyCollapsed(collapsed) {
   // an inline width beats any selector, so width:0 (collapsed) could never
   // win while one was set. Expanding re-fits from real content right after.
   qs('#sidebar').style.width = '';
-  if (!collapsed) requestAnimationFrame(fitColumns);
+  if (!collapsed) {
+    requestAnimationFrame(fitColumns);
+    // expanding animates width 0 -> fitted over 0.16s, and the tiles re-wrap
+    // DURING that animation — so the rAF fit above can measure a mid-flight
+    // layout and pin a stale width (observed: 239 inline vs 184 settled).
+    // Re-fit once the width transition has actually finished (0.16s + margin).
+    setTimeout(() => { if (!qs('#app').classList.contains('sb-collapsed')) fitColumns(); }, 200);
+  }
 }
 
 export function toggleSidebar() {
   const collapsed = !qs('#app').classList.contains('sb-collapsed');
   applyCollapsed(collapsed);
   PH().ui.set({ sidebarCollapsed: collapsed });
-  if (!collapsed) requestAnimationFrame(fitColumns);
 }
 
 // ---- simple prompt (used by rename) ----
