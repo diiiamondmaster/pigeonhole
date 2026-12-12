@@ -167,12 +167,36 @@ The 1.3.0 line is feature-complete and promoted to stable as v1.3.0
   (~185ms), with preload execution ~1ms and page fetch+parse+eval
   ~56ms - so the next boot-time lever is spawn-related, not parsing.
   The LAN sync stack has its own end-to-end suite now
-  (`scripts/test-lansync.mjs`, 27 checks, in the standing regression
+  (`scripts/test-lansync.mjs`, 45 checks, in the standing regression
   gate): one live app and two headless peers running the real
   `main/lansync.js` against stub stores - multicast beacon discovery,
   explicit + symmetric linking, the sealed directional whole-state push
   and pull (full replace, not merge), deletion tombstones, and the
-  wrong-passphrase peer that must never pair.
+  wrong-passphrase peer that must never pair. The run-33 extensions
+  exercise the positive add-peer path (a dialed address becomes a card
+  and the shared secret auto-links both sides through the hello), a
+  REAL session round-trip - canned cookies (host-only, dotted-domain,
+  httpOnly) restored into a live electron partition and captured back
+  through the actual captureSession/restoreSession code - device
+  name/port propagation, and disable() teardown.
+- Boot timeline attribution completed and the spawn-overlap hypothesis
+  closed (post-beta.9 work, on the beta branch). The whenReady timeline
+  now carries fine-grained marks (store, proxy-auth, extensions, cjk,
+  protocol, ipc, downloads, backups, menu, sessions, lansync - all
+  silent unless `PH_BOOT_TRACE=1`), and the numbers killed the last
+  boot-perf idea: moving window creation ahead of the protocol/ipc
+  registration so the ~20ms of setup rides inside the renderer spawn
+  window buys nothing (paired, interleaved boots, ten rounds of two:
+  medians within noise of each other, every delta far short of a 25ms
+  win). The mechanism is structural: `protocol.handle` merely triggers
+  the default session's lazy creation (~11ms), which simply moves
+  inside `new BrowserWindow` when the window comes first, and the
+  deferred main-process registration then competes with the very spawn
+  it was supposed to hide behind. The measured floor is BrowserWindow
+  construction (~50ms) + renderer spawn (~190ms) + page fetch+parse+eval
+  (~56ms) ≈ 300ms median - Chromium-internal costs with no user-space
+  lever, so fresh-config time-to-paint stays where beta.9 left it and
+  no beta.10 ships for perf.
 
 ## Later
 
