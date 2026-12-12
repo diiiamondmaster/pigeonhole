@@ -17,6 +17,22 @@
 //       its beacons stay opaque, sync-to has nobody to talk to, its state
 //       is never touched
 //   UP1 unlink is local and immediate
+// Run 33 additions (the run-32 BACKLOG extensions):
+//   AP  add-peer manual pairing as the POSITIVE path (the Tailscale story):
+//       a dialed address becomes a card and the shared secret auto-links
+//       BOTH sides through the hello
+//   S4  session round-trip through REAL electron partitions: B's STUB session
+//       serves canned cookies (host-only, dotted-domain, httpOnly session),
+//       B syncTo(A) restores them into A's LIVE partition (the sync-merged
+//       renderer event carries the restore count), then A syncTo(B) captures
+//       the live partition back and B's stub records the restore calls -
+//       the 180d session-cookie normalization plus host/domain/httpOnly
+//       shapes are asserted against REAL captureSession/restoreSession code
+//       in both directions
+//   S5  identity + port propagation: setName/setPort on A reach B's cards
+//       through the beacon cadence
+//   S6  disable() teardown: A goes silent, status flips, and B's card decays
+//       to the linked-but-offline row
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -74,7 +90,27 @@ const store = {
   onFlush: () => () => {},
   _renumber: () => { st.nextWsNum = st.workspaces.reduce((m, w) => Math.max(m, Number(String(w.id || '').replace('ws-', '')) || 0), 0) + 1; }
 };
-lansync.init(store, () => {}, () => null);
+// CANNED cookies served by the STUB session for persist:ws-b1 (S4): one
+// host-only, one dotted-domain with a far expiration, one httpOnly session
+// cookie (no expirationDate) - REAL restoreSession must normalize the last
+// one to ~180d so the login survives. Both captureSession (serialize) and
+// restoreSession (normalize + set) run their REAL code against this stub.
+const CANNED = [
+  { name: 'ph_host', value: 'v-host-123', domain: 'example.com', path: '/', hostOnly: true, expirationDate: Date.now() / 1000 + 30 * 86400 },
+  { name: 'ph_dom', value: 'v-dom-456', domain: '.example.com', path: '/', hostOnly: false, expirationDate: Date.now() / 1000 + 365 * 86400 },
+  { name: 'ph_sess', value: 'v-sess-789', domain: '.example.com', path: '/', hostOnly: false, httpOnly: true }
+];
+const restored = [];
+const stubSession = {
+  cookies: {
+    get: async () => CANNED,
+    set: async (c) => { restored.push(JSON.parse(JSON.stringify(c))); },
+    flushStore: (cb) => { try { cb(); } catch { } }
+  },
+  clearStorageData: async () => { },
+  clearCache: async () => { }
+};
+lansync.init(store, () => { }, (p) => (p === 'persist:ws-b1' ? stubSession : null));
 const enc = (o) => { try { process.stdout.write('PEER ' + JSON.stringify(o) + '\\n'); } catch { } };
 let buf = '';
 process.stdin.on('data', (c) => {
@@ -116,6 +152,17 @@ async function handle(req) {
       case 'wsnames': data = st.workspaces.map(x => x.name); break;
       case 'deleted': data = Object.keys(st.deleted || {}); break;
       case 'linkedids': data = (st.settings.lanSync.links || []).map(l => l.id); break;
+      case 'stageSessionSource': {
+        // S4 source stage: exactly one workspace whose partition the stub
+        // session serves; restore recorder emptied for a clean assert
+        restored.length = 0;
+        st.workspaces = [{ id: 'ws-b1', name: 'cookie-source', createdAt: Date.now(), updatedAt: Date.now() }];
+        st.tabs = {}; st.history = {}; st.deleted = {}; st.nextWsNum = 2;
+        data = { names: st.workspaces.map(x => x.name) };
+        break;
+      }
+      case 'recordedSets': data = restored.map(r => JSON.parse(JSON.stringify(r))); break;
+      case 'syncTo': data = await lansync.syncTo(req.target); break;
       case 'quit': enc({ id: req.id, ok: true, data: 'bye' }); process.exit(0);
       default: throw new Error('unknown op ' + req.op);
     }
@@ -221,6 +268,25 @@ async function main() {
     check('B discovers A via beacon', !!alphaCard, JSON.stringify(alphaCard).slice(0, 120));
     const ALPHA_ID = alphaCard ? alphaCard.id : null;
 
+    console.log('\n== AP. add-peer manual pairing, the POSITIVE path (Tailscale story) ==');
+    {
+      let addOk = null, addErr = null;
+      try { addOk = await ev((a) => window.pigeonhole.lan.addPeer(a), '127.0.0.1:' + B_PORT); } catch (e) { addErr = String(e.message || e); }
+      const d = addOk && (addOk.devices || []).find(x => x.id === B_ID);
+      check('A add-peer(B addr) resolves with B card', !!d, addErr || JSON.stringify(d).slice(0, 120));
+      const linked = await poll(10000, 800, async () => {
+        const st = await ev(lanStatus);
+        const x = (st.devices || []).find(y => y.id === B_ID);
+        return x && x.linked === true ? x : null;
+      });
+      check('A: beta auto-linked via the add-peer hello', !!linked, JSON.stringify(linked).slice(0, 120));
+      const bLinked = await poll(10000, 800, async () => {
+        const r = await B.cmd('linkedids');
+        return r.ok && (r.data || []).includes(ALPHA_ID) ? r.data : null;
+      });
+      check('B: alpha auto-linked symmetric (hello)', !!bLinked, JSON.stringify(bLinked));
+    }
+
     console.log('\n== LK1/LK2. link (explicit + symmetric auto-link) ==');
     {
       const linked = await ev(([id, sec]) => window.pigeonhole.lan.link(id, sec), [B_ID, SECRET]);
@@ -311,6 +377,38 @@ async function main() {
       check('B workspaces empty after tombstone sync', !!namesB, JSON.stringify(namesB));
     }
 
+    console.log('\n== S4. session round-trip through REAL electron partitions ==');
+    {
+      await ev(() => { window.__syncEvents = []; window.pigeonhole.onEvent((e) => { try { window.__syncEvents.push(e); } catch { } }); });
+      const staged = await B.cmd('stageSessionSource');
+      check('B stages the cookie-source workspace', staged.ok && JSON.stringify(staged.data.names) === '["cookie-source"]', JSON.stringify(staged.data));
+      const push = await B.cmd('syncTo', { target: ALPHA_ID });
+      check('B syncTo(A) resolves ok', push.ok && push.data && push.data.ok === true, JSON.stringify(push).slice(0, 160));
+      let merged = null, allMerged = [];
+      try {
+        merged = await poll(15000, 800, async () => {
+          const evs = await ev(() => (window.__syncEvents || []).filter(x => x.type === 'sync-merged'));
+          allMerged = evs;
+          return evs.find(x => x.payload && x.payload.cookies === 3) || null;
+        });
+      } catch { }
+      check('A restored 3 cookies into the live partition (sync-merged)', !!merged, JSON.stringify(allMerged).slice(0, 200));
+      const names = await ev(async () => (await window.pigeonhole.state()).workspaces.map(w => w.name));
+      check('A adopted exactly [cookie-source]', JSON.stringify(names) === '["cookie-source"]', JSON.stringify(names));
+      const push2 = await ev((id) => window.pigeonhole.lan.syncTo(id), B_ID).catch(e => ({ error: String(e.message || e) }));
+      check('A syncTo(B) captures the live partition ok', push2 && push2.ok === true, JSON.stringify(push2).slice(0, 160));
+      const rec = await B.cmd('recordedSets');
+      const sets = rec.ok ? rec.data : [];
+      check('B recorded 3 cookie restores from A bundle', sets.length === 3, JSON.stringify(sets).slice(0, 220));
+      const nowS = Date.now() / 1000;
+      const host = sets.find(c => c.name === 'ph_host');
+      check('host-only cookie restored host-only', !!host && host.domain === undefined && /^https:\/\/example\.com\/$/.test(host.url || ''), JSON.stringify(host));
+      const dom = sets.find(c => c.name === 'ph_dom');
+      check('domain cookie restored dotted + far expiration', !!dom && dom.domain === '.example.com' && dom.expirationDate > nowS + 360 * 86400, JSON.stringify(dom));
+      const sess = sets.find(c => c.name === 'ph_sess');
+      check('session cookie normalized to ~180d + httpOnly kept', !!sess && sess.httpOnly === true && sess.expirationDate > nowS + 179 * 86400 && sess.expirationDate < nowS + 181 * 86400, JSON.stringify(sess));
+    }
+
     console.log('\n== NG1. wrong passphrase cannot pair ==');
     {
       const sC = await C.cmd('setup', { port: C_PORT, pass: 'charlie-wrong-secret-9', name: 'charlie-wrong' });
@@ -333,6 +431,38 @@ async function main() {
       const stU = await ev((id) => window.pigeonhole.lan.unlink(id), B_ID);
       const d = stU && (stU.devices || []).find(x => x.id === B_ID);
       check('A: beta unlinked', !!d && d.linked === false, JSON.stringify(d).slice(0, 120));
+    }
+
+    console.log('\n== S5. identity + port changes propagate through the beacon ==');
+    {
+      const stN = await ev((n) => window.pigeonhole.lan.setName(n), 'alpha-renamed');
+      check('A setName resolves with the new device name', stN && stN.deviceName === 'alpha-renamed', JSON.stringify(stN).slice(0, 120));
+      const renamed = await poll(16000, 1000, async () => {
+        const r = await B.cmd('status');
+        const x = r.ok && (r.data.devices || []).find(y => y.id === ALPHA_ID);
+        return x && x.name === 'alpha-renamed' ? x : null;
+      });
+      check('B card shows the renamed device', !!renamed, JSON.stringify(renamed).slice(0, 120));
+      const stP = await ev((p) => window.pigeonhole.lan.setPort(p), 47893);
+      check('A setPort relistens on 47893', stP && stP.listening === true && stP.port === 47893, stP && (stP.listening + ':' + stP.port));
+      const moved = await poll(22000, 1000, async () => {
+        const r = await B.cmd('status');
+        const x = r.ok && (r.data.devices || []).find(y => y.id === ALPHA_ID);
+        return x && x.addr && x.addr.endsWith(':47893') ? x : null;
+      });
+      check('B card carries the new addr:port', !!moved, JSON.stringify(moved).slice(0, 120));
+    }
+
+    console.log('\n== S6. disable() tears everything down ==');
+    {
+      const stD = await ev(() => window.pigeonhole.lan.disable());
+      check('A disable: disabled + not listening', stD && stD.enabled === false && stD.listening === false, JSON.stringify(stD).slice(0, 120));
+      const quiet = await poll(45000, 1500, async () => {
+        const r = await B.cmd('status');
+        const x = r.ok && (r.data.devices || []).find(y => y.id === ALPHA_ID);
+        return x && x.state === 'offline' && !x.addr ? x : null;
+      });
+      check('B card decays to linked-but-offline (beacons stopped)', !!quiet, JSON.stringify(quiet).slice(0, 120));
     }
   } catch (e) {
     fail++;
