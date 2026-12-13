@@ -108,6 +108,12 @@ adds on top:
   sidebar groups by drag or right-click; duplicate a workspace to clone its
   tabs, route and group with a fresh identity pre-armed in the wizard -
   one click from "one account here" to "a second one".
+- **Send a link to another identity.** Right-click any link and pick
+  "Open link in workspace": a submenu of your other workspaces, labeled
+  like the quick switcher (number + name). The link opens there - under
+  that identity's cookies, storage and proxy route - and Pigeonhole
+  switches you to it. The current workspace keeps its plain
+  "Open link in new tab".
 - **App lock.** `Ctrl+Shift+L` (or the Workspaces menu) locks everything
   behind a PIN: names, tab titles and pages covered until it is entered.
   Optional auto-lock after idle and lock-on-minimize; the PIN is stored as

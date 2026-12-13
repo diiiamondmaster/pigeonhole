@@ -15,6 +15,18 @@ function send(getWindow, payload) {
   if (w && !w.isDestroyed()) w.webContents.send('ph-event', { type: 'shortcut', payload });
 }
 
+// Workspaces offered by "Open link in workspace": every workspace except the
+// one the right-clicked page lives in (that one is "Open link in new tab"),
+// sorted by num, labeled like the quick switcher (num + name). Exported for
+// the suite tripwire (test-wsswitch W18).
+function wsChoices(excludeWsId) {
+  const list = (store.state.workspaces || []).filter(w => w && typeof w.id === 'string');
+  list.sort((a, b) => (a.num || 0) - (b.num || 0));
+  return list
+    .filter(w => w.id !== excludeWsId)
+    .map(w => ({ id: w.id, label: `${w.num}. ${(w.name || '').slice(0, 40)}` }));
+}
+
 function buildAppMenu(getWindow) {
   const S = (label, action, accelerator, enabled = true) => ({
     label, accelerator, enabled,
@@ -118,6 +130,12 @@ function buildGuestMenu(win, wc, params) {
     const wsId = (() => { try { return require('./proxy').wsIdOfWebContents(wc); } catch { return null; } })();
     win.webContents.send('ph-event', { type: 'open-tab', payload: { wsId, url } });
   };
+  const openInWs = (wsId, url) => {
+    // identity send: the renderer validates the wsId, switches there and
+    // creates the tab - the link opens under THAT identity (its cookies,
+    // storage and proxy route)
+    win.webContents.send('ph-event', { type: 'open-tab', payload: { wsId, url } });
+  };
 
   const menu = new Menu();
 
@@ -150,11 +168,22 @@ function buildGuestMenu(win, wc, params) {
 
   if (params.linkURL && /^https?:/i.test(params.linkURL)) {
     menu.append(new MenuItem({ label: 'Open link in new tab', click: () => openTab(params.linkURL) }));
+    // multi-identity send: hand the link to another workspace so it opens
+    // under that identity instead (cookies, storage, proxy route)
+    const ownerWsId = (() => { try { return require('./proxy').wsIdOfWebContents(wc); } catch { return null; } })();
+    const choices = wsChoices(ownerWsId);
+    if (choices.length) {
+      menu.append(new MenuItem({
+        label: 'Open link in workspace',
+        submenu: choices.map(c => new MenuItem({ label: c.label, click: () => openInWs(c.id, params.linkURL) }))
+      }));
+    }
     menu.append(new MenuItem({ label: 'Copy link address', click: () => clipboard.writeText(params.linkURL) }));
     menu.append(new MenuItem({ type: 'separator' }));
   }
 
   if (params.mediaType === 'image' && params.srcURL) {
+    menu.append(new MenuItem({ label: 'Open image in new tab', click: () => openTab(params.srcURL) }));
     menu.append(new MenuItem({ label: 'Save image as…', click: () => wc.downloadURL(params.srcURL) }));
     menu.append(new MenuItem({ label: 'Copy image', click: () => wc.copyImageAt(params.x, params.y) }));
     menu.append(new MenuItem({ label: 'Copy image address', click: () => clipboard.writeText(params.srcURL) }));
@@ -217,4 +246,4 @@ function buildGuestMenu(win, wc, params) {
   menu.popup({ window: win });
 }
 
-module.exports = { buildAppMenu, buildGuestMenu };
+module.exports = { buildAppMenu, buildGuestMenu, wsChoices };

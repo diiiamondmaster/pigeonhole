@@ -340,6 +340,38 @@ async function main() {
     /mouseWheel' \|\| input\.type === 'mouseDown'/.test(src.main),
     'input-event activity feed');
 
+  console.log('\n== W18. open link in a foreign workspace (identity send) ==');
+  // "Open link in workspace" (guest context menu, 1.4.2 line): the menu sends
+  // the existing open-tab event with a FOREIGN wsId; the renderer end switches
+  // there and creates the tab, so the link opens under that identity (its
+  // cookies, storage and proxy route). Native menus cannot be driven headless,
+  // so the suite pins the renderer behavior (real openInWorkspace call) plus
+  // source-level tripwires on both ends of the wire.
+  const o18 = await ev(async (port) => {
+    const st = await import('/js/state.js');
+    const tb = await import('/js/tabs.js');
+    const start = st.getActiveWsId();
+    const target = st.workspaces().find(w => w.id !== start);
+    tb.openInWorkspace(target.id, `http://127.0.0.1:${port}/wheel-target.html`);
+    await new Promise(r => setTimeout(r, 600));
+    return { start, target: target.id, targetNum: target.num, active: st.getActiveWsId(),
+      liveTabs: tb.list(target.id).map(t => ({ url: t.url, active: t.active })) };
+  }, SITE_PORT);
+  check('W18: sending a link to another workspace switches there',
+    o18.target !== o18.start && o18.active === o18.target,
+    JSON.stringify({ start: o18.start, target: o18.target, active: o18.active }));
+  check('W18: the tab lands in the TARGET workspace and takes focus there',
+    (o18.liveTabs || []).some(t => /wheel-target/.test(t.url || '') && t.active), JSON.stringify(o18.liveTabs));
+  check('W18: the guest menu builds the workspace submenu and sends open-tab with the wsId',
+    /Open link in workspace/.test(src.menus) &&
+    /openInWs\(c\.id, params\.linkURL\)/.test(src.menus) &&
+    /wsChoices\(ownerWsId\)/.test(src.menus),
+    'menus.js');
+  check('W18: the renderer open-tab handler honors a foreign wsId (identity send)',
+    /payload\.wsId && S\.ws\(payload\.wsId\)/.test(src.rmain) &&
+    /openInWorkspace\(wsId, payload\.url/.test(src.rmain),
+    'runAction');
+
   console.log(`\n==== ${pass} passed, ${fail} failed ====`);
   elec.kill(); try { await browser.close(); } catch { }
   staticSrv.close(); siteSrv.close();
