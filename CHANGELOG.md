@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.4.2-beta.1 - 2026-12-13 (beta channel)
+
+**The guest context menu can hand a link to another identity.**
+
+- Right-clicking a link now offers **Open link in workspace** - a submenu
+  of every other workspace, labeled like the quick switcher (number +
+  name). Picking one switches there and opens the link under that
+  identity: its cookies, storage and proxy route apply, and nothing
+  touches the workspace you right-clicked in. The current workspace
+  keeps its plain "Open link in new tab".
+- Right-clicking an image offers **Open image in new tab** (Chrome
+  parity) alongside save/copy.
+- The wsswitch suite grew a W18 block (4 checks): the real renderer path
+  (a foreign open-tab payload switches there and the landing tab takes
+  focus) plus source tripwires on both ends of the wire. The regression
+  gate baseline moves 469 -> 473.
+
 ## 1.4.2 - 2026-12-12 (stable channel)
 
 **The keyboard means the same thing everywhere, the self-updater refuses
