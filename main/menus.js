@@ -125,10 +125,14 @@ function buildGuestMenu(win, wc, params) {
     win.webContents.send('ph-event', { type: 'shortcut', payload: { action, ...extra } });
   };
   const openTab = (url) => {
+    // "Open link/image in new tab" and the selection search are BACKGROUND
+    // opens (Chrome parity): the page the user is reading stays in front and
+    // the new tab just appears loading in the strip. Identity send below
+    // stays focused - switching workspaces is the whole point there.
     // session.partition does not exist in Electron; find the owning
     // workspace by session identity instead
     const wsId = (() => { try { return require('./proxy').wsIdOfWebContents(wc); } catch { return null; } })();
-    win.webContents.send('ph-event', { type: 'open-tab', payload: { wsId, url } });
+    win.webContents.send('ph-event', { type: 'open-tab', payload: { wsId, url, background: true } });
   };
   const openInWs = (wsId, url) => {
     // identity send: the renderer validates the wsId, switches there and

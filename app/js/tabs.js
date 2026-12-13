@@ -700,10 +700,10 @@ export function render(wsId) {
   }
 }
 
-export function openInWorkspace(wsId, url, { focus = true } = {}) {
+export function openInWorkspace(wsId, url, { focus = true, background = false } = {}) {
   if (!S.ws(wsId)) wsId = S.getActiveWsId();
   if (focus && wsId !== S.getActiveWsId()) switchWorkspace(wsId);
-  createTab(wsId, { url, active: true });
+  createTab(wsId, { url, active: !background });
 }
 
 // ---------- tab reordering (drag) ----------

@@ -266,7 +266,7 @@ function renderStatusbar() {
 function handleEvent({ type, payload }) {
   if (type === 'open-tab') {
     const wsId = payload.wsId && S.ws(payload.wsId) ? payload.wsId : S.getActiveWsId();
-    Tabs.openInWorkspace(wsId, payload.url, { focus: true });
+    Tabs.openInWorkspace(wsId, payload.url, { focus: true, background: !!payload.background });
   } else if (type === 'permission-request') {
     // a page wants a capability (camera, location, notifications, ...):
     // one prompt, three answers - "Always" is remembered for the site

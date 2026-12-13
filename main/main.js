@@ -137,6 +137,34 @@ const GUEST_WHEEL_ZOOM_SCRIPT = `
   }, { passive: false });
 })();`;
 
+// middle-click on a link opens it in a BACKGROUND tab of the same workspace
+// (1.4.2 line, Chrome/Edge parity): guests have no IPC by design, so the
+// auxclick handler rides the same console-message channel as the zoom
+// signal. Only real anchors are intercepted - a plain middle-click on the
+// page keeps Chromium's autoscroll, and modifiers are ignored (a middle
+// click is already the background gesture). Links inside nested iframes are
+// not covered (top frame only, same documented limit as the zoom capture).
+const GUEST_MIDCLICK_SCRIPT = `
+(() => {
+  if (window.__phMidclick) return;
+  window.__phMidclick = 1;
+  addEventListener('mousedown', (ev) => {
+    if (ev.button !== 1 || ev.defaultPrevented) return;
+    const a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+    if (a) ev.preventDefault();   // no autoscroll when a link is middle-clicked
+  }, true);
+  addEventListener('auxclick', (ev) => {
+    if (ev.button !== 1 || ev.defaultPrevented) return;
+    const a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+    if (!a) return;
+    ev.preventDefault();
+    let href = '';
+    try { href = new URL(a.getAttribute('href'), location.href).toString(); } catch { return; }
+    if (!/^https?:/i.test(href) && !/^file:/i.test(href)) return;
+    try { console.log('[ph-midclick] ' + href); } catch { }
+  }, true);
+})();`;
+
 // one physical wheel notch emits a burst of wheel events (~3-5); merge them
 // into a single zoom step like Chrome does
 const WHEEL_ZOOM_MERGE_MS = 160;
@@ -250,11 +278,26 @@ app.on('web-contents-created', (_ev, wc) => {
   });
   wc.on('dom-ready', () => {
     try { wc.executeJavaScript(GUEST_WHEEL_ZOOM_SCRIPT, false); } catch { }
+    try { wc.executeJavaScript(GUEST_MIDCLICK_SCRIPT, false); } catch { }
   });
   let lastWheelZoomAt = 0;
   wc.on('console-message', (...args) => {
     const text = (args[0] && typeof args[0].message === 'string') ? args[0].message : args[2];
-    if (typeof text !== 'string' || !text.startsWith('[ph-zoom]')) return;
+    if (typeof text !== 'string') return;
+    if (text.startsWith('[ph-midclick]')) {
+      // middle-click open (Chrome parity): a BACKGROUND tab in the same
+      // workspace - the renderer resolves the workspace from payload.wsId
+      // and keeps the page the user is reading in front
+      const url = text.slice('[ph-midclick]'.length).trim();
+      if (/^https?:/i.test(url) || /^file:/i.test(url)) {
+        const wsId = (() => { try { return require('./proxy').wsIdOfWebContents(wc); } catch { return null; } })();
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('ph-event', { type: 'open-tab', payload: { wsId, url, background: true } });
+        }
+      }
+      return;
+    }
+    if (!text.startsWith('[ph-zoom]')) return;
     const now = Date.now();
     if (now - lastWheelZoomAt < WHEEL_ZOOM_MERGE_MS) return;   // merge one notch's burst
     lastWheelZoomAt = now;
