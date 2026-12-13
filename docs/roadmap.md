@@ -214,6 +214,10 @@ the closed boot-attribution work (post-beta.9).
   strip tile while the guest plays audio, click-to-mute (per-tab, real
   webview mute, survives idle suspension), and a Mute tab / Unmute tab
   entry in the tab menu for any tab.
+- v1.4.2-beta.3 - mouse parity: middle-click on a link in a guest page
+  opens a BACKGROUND tab of the same workspace (plain middle-clicks keep
+  autoscroll), and the guest menu's "Open link/image in new tab" plus the
+  selection search open in the background instead of stealing focus.
 
 ## Later
 

@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.4.2-beta.3 - 2026-12-13 (beta channel)
+
+**Middle-click opens a background tab - the mouse habit, finally.**
+
+- Middle-clicking a link inside any guest page now opens it in a new
+  BACKGROUND tab of the same workspace, exactly like Chrome and Edge: the
+  page you are reading stays in front, the new tab just appears loading
+  in the strip. Only real links are intercepted - a middle-click on the
+  page body keeps Chromium's autoscroll - and the gesture ignores
+  modifiers (a middle click already IS the background gesture). It rides
+  the same console-message channel as Ctrl+wheel zoom (guests have no
+  IPC by design); links inside nested iframes stay uncovered, the same
+  documented top-frame limit as the zoom capture.
+- Chrome parity in the guest context menu too: "Open link in new tab",
+  "Open image in new tab" and the selection search now open in the
+  background instead of stealing focus. "Open link in workspace" (the
+  identity send) keeps switching to the target workspace - that is the
+  whole point of it.
+- The wsswitch suite grew a W20 block (7 checks): a real CDP middle-click
+  drives the gesture end-to-end - the new tab lands in the same
+  workspace, stays in the background, points at the target page, and a
+  plain middle-click on the page body opens nothing. The wiring is pinned
+  at source level. The regression gate baseline moves 463 -> 470 (18
+  suites - the gate was rebuilt this run after a sandbox recycle;
+  test-autofill is temporarily excluded while its sandbox segfault is
+  diagnosed).
+
 ## 1.4.2-beta.2 - 2026-12-13 (beta channel)
 
 **Tabs show what they sound like - and hand you the mute.**
