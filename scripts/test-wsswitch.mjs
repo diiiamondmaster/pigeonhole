@@ -29,6 +29,14 @@
 //       dom-ready, the [ph-zoom] signal routes through the shortcut
 //       pipeline, bursts merge, and wheel/click feed the idle lock
 //       (source-level tripwire)
+//   W19 the audio wiring is real: the capture script is injected at
+//       dom-ready, media events drive the flag, the mute survives the
+//       suspension (source-level tripwire + real media)
+//   W20 middle-click on a link in a guest page opens it in a BACKGROUND tab
+//       of the same workspace (1.4.2 line, Chrome parity): a real CDP
+//       middle-click opens the tab without moving focus, the original page
+//       stays in front, a plain middle-click on the page body stays a no-op
+//       (autoscroll preserved), and the wiring is pinned at source level
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -494,6 +502,81 @@ document.getElementById('stop').onclick = () => a.pause();
     /'Mute tab'/.test(w19src.tabs) &&
     /sound: '<path/.test(w19src.icons) && /mute: '<path/.test(w19src.icons),
     'tabs.js + icons.js');
+
+  console.log('\n== W20. middle-click opens a background tab ==');
+  // (1.4.2 line): Chrome/Edge parity for mouse users - middle-clicking a
+  // link inside a guest page opens it in a new BACKGROUND tab of the same
+  // workspace. The injected auxclick handler rides the console-message
+  // channel (guests have no IPC), the main process routes it through the
+  // open-tab pipeline with background:true, and openInWorkspace honors it.
+  const MIDLINK = `<!doctype html><html><body style="margin:0">
+<h1 style="margin:4px">midlink page</h1>
+<a id="lnk" href="/midtarget.html" style="display:inline-block;margin:8px;padding:6px">go to target</a>
+<div style="height:1200px">scroll room</div>
+</body></html>`;
+  const MIDTARGET = `<!doctype html><html><body><h1>midtarget page</h1></body></html>`;
+  fs.writeFileSync(path.join(ROOT, 'dev', 'midlink.html'), MIDLINK);
+  fs.writeFileSync(path.join(ROOT, 'dev', 'midtarget.html'), MIDTARGET);
+  await ev(async (port) => {
+    const st = await import('/js/state.js');
+    const tb = await import('/js/tabs.js');
+    const ws = st.getActiveWsId();
+    tb.navigate(ws, `http://127.0.0.1:${port}/midlink.html`);
+    return ws;
+  }, SITE_PORT);
+  let mguest = null;
+  let w20 = 0;
+  while (!mguest && w20 < 15000) {
+    for (const ctx of browser.contexts()) for (const p of ctx.pages()) {
+      if (p.url().includes('midlink.html')) mguest = p;
+    }
+    if (!mguest) await sleep(400), w20 += 400;
+  }
+  check('W20: setup - the guest loaded the midlink page', !!mguest, mguest?.url());
+  if (mguest) {
+    await mguest.waitForTimeout(700);
+    const stripState = () => ev(async () => {
+      const st = await import('/js/state.js');
+      const tb = await import('/js/tabs.js');
+      const ws = st.getActiveWsId();
+      const l = tb.list(ws);
+      return { count: l.length, activeUrl: (tb.currentTab(ws) || {}).url || '', urls: l.map(t => (t.url || '').split('/').pop()) };
+    });
+    const before = await stripState();
+    const box = await mguest.locator('#lnk').boundingBox();
+    check('W20: the link is on screen', !!box, JSON.stringify(box));
+    if (box) {
+      const cdp = await mguest.context().newCDPSession(mguest);
+      const mid = (x, y) => cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'middle', buttons: 4, clickCount: 1 })
+        .then(() => cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'middle', buttons: 0, clickCount: 1 }));
+      await mid(box.x + box.width / 2, box.y + box.height / 2);
+      let after = null;
+      for (let i = 0; i < 15; i++) { await sleep(300); after = await stripState(); if (after.count > before.count) break; }
+      check('W20: middle-click on the link opens a NEW tab in the same workspace', after && after.count === before.count + 1, JSON.stringify({ before, after }));
+      check('W20: the new tab is BACKGROUND - the original page keeps focus', after && after.activeUrl.includes('midlink.html'), JSON.stringify({ activeUrl: after && after.activeUrl }));
+      check('W20: the background tab points at the target page', after && after.urls.filter(u => u === 'midtarget.html').length === 1, JSON.stringify(after && after.urls));
+      const midBody = (x, y) => cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'middle', buttons: 4, clickCount: 1 })
+        .then(() => cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'middle', buttons: 0, clickCount: 1 }));
+      await midBody(300, 400);
+      await sleep(900);
+      const afterBody = await stripState();
+      check('W20: a plain middle-click on the page body opens nothing (autoscroll kept)', afterBody.count === before.count + 1, JSON.stringify({ afterBody }));
+    }
+  }
+  const w20src = {
+    mm: fs.readFileSync(path.join(ROOT, 'main/main.js'), 'utf8'),
+    rmain: fs.readFileSync(path.join(ROOT, 'app/js/main.js'), 'utf8'),
+    tabs: fs.readFileSync(path.join(ROOT, 'app/js/tabs.js'), 'utf8'),
+    menus: fs.readFileSync(path.join(ROOT, 'main/menus.js'), 'utf8')
+  };
+  check('W20: wiring tripwires - injection, channel, background pipeline',
+    /GUEST_MIDCLICK_SCRIPT/.test(w20src.mm) &&
+    /\[ph-midclick\]/.test(w20src.mm) &&
+    /type: 'open-tab', payload: \{ wsId, url, background: true \}/.test(w20src.mm) &&
+    /background: !\!payload\.background/.test(w20src.rmain) &&
+    /active: !background/.test(w20src.tabs) &&
+    /payload: \{ wsId, url, background: true \}/.test(w20src.menus),
+    'main.js + app main.js + tabs.js + menus.js');
 
   console.log(`\n==== ${pass} passed, ${fail} failed ====`);
   elec.kill(); try { await browser.close(); } catch { }
