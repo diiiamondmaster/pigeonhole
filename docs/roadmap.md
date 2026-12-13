@@ -204,6 +204,17 @@ the closed boot-attribution work (post-beta.9).
   lever, so fresh-config time-to-paint stays where beta.9 left it and
   no beta.10 ships for perf.
 
+## The 1.4.2 line, continued (beta channel)
+
+- v1.4.2-beta.1 - the guest context menu can hand a link to another
+  identity: "Open link in workspace" switches to the chosen workspace and
+  opens the link under that identity's cookies, storage and proxy route,
+  plus "Open image in new tab" (Chrome parity) in the image menu.
+- v1.4.2-beta.2 - tabs show what they sound like: a speaker marker on the
+  strip tile while the guest plays audio, click-to-mute (per-tab, real
+  webview mute, survives idle suspension), and a Mute tab / Unmute tab
+  entry in the tab menu for any tab.
+
 ## Later
 
 - Nothing currently queued - the next line opens on the beta channel.

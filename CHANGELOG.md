@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.4.2-beta.2 - 2026-12-13 (beta channel)
+
+**Tabs show what they sound like - and hand you the mute.**
+
+- A tab whose guest is playing audio carries a small speaker marker in
+  the strip (accent-colored while sounding). Clicking it mutes the guest
+  for real - the same per-tab mute other browsers offer - and the marker
+  switches to the slashed, dimmed style. Click again to unmute, and the
+  tab menu's new **Mute tab / Unmute tab** entry does the same for any
+  tab, playing or silent.
+- The mute is per-tab and survives the five-minute idle suspension: a
+  slept tab wakes up still muted (the flag is re-applied to the fresh
+  guest at dom-ready). It lives in the tab model, so background
+  workspaces keep it too and the strip repaints on switch-in.
+- The wsswitch suite grew a W19 block (9 checks): real guest media drives
+  the marker (a generated-WAV loop page, real clicks through CDP), the
+  mute is verified through the webview's own isAudioMuted readback, the
+  paused-media path clears the marker, and the menu + wiring are pinned
+  at source level. The regression gate baseline moves to 457 (17 suites).
+
 ## 1.4.2-beta.1 - 2026-12-13 (beta channel)
 
 **The guest context menu can hand a link to another identity.**
