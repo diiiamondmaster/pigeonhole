@@ -108,7 +108,9 @@ export function sweepIdleWorkspaces({ force = false, now = Date.now() } = {}) {
     if (!force && (now - (idleSince.get(id) || 0)) < WS_SUSPEND_AFTER_MS) continue;
     for (const wv of c.views.values()) { try { wv.remove(); } catch { } }
     c.views.clear();
-    for (const t of tabs.get(id) || []) { t.suspended = true; t.domReady = false; t.loading = false; }
+    // audio flag resets with the webview (no guest, no media events); a muted
+    // tab STAYS muted - the flag is re-applied to the fresh guest at dom-ready
+    for (const t of tabs.get(id) || []) { t.suspended = true; t.domReady = false; t.loading = false; t.audio = false; }
     idleSince.delete(id);
     suspended++;
   }
@@ -203,7 +205,7 @@ export function restoreWorkspace(wsId, storedTabs, { lazy = false, activeOnly = 
     url: !t.url || /^pigeonhole:\/\/newtab/.test(t.url) ? NTP(wsId) : (errorTarget(t.url) || t.url),
     title: t.title || '',
     favicon: t.favicon || null, active: !!t.active, pinned: !!t.pinned, loading: false,
-    suspended: true, domReady: false, zoom: 1
+    suspended: true, domReady: false, zoom: 1, audio: false, muted: false
   }));
   if (!list.length) list.push(makeTab(wsId, { url: NTP(wsId), active: true }));
   tabs.set(wsId, list);
@@ -213,7 +215,7 @@ export function restoreWorkspace(wsId, storedTabs, { lazy = false, activeOnly = 
 }
 
 function makeTab(wsId, { url, active }) {
-  return { id: newTabId(), url, title: '', favicon: null, active: !!active, loading: false, suspended: false, domReady: false, zoom: 1 };
+  return { id: newTabId(), url, title: '', favicon: null, active: !!active, loading: false, suspended: false, domReady: false, zoom: 1, audio: false, muted: false };
 }
 
 // ---------- webviews ----------
@@ -255,6 +257,8 @@ function buildWebview(wsId, tab) {
     // re-apply this tab's zoom after a lazy re-attach (idle suspension / boot
     // restore): the fresh guest process starts at factor 1
     try { if (tab.zoom && tab.zoom !== 1) wv.setZoomFactor(tab.zoom); } catch { }
+    // same for the mute state: the fresh guest starts unmuted
+    try { if (tab.muted) wv.setAudioMuted(true); } catch { }
     bus.emit('page-dom-ready', { wsId, tabId: tab.id, tab, wv });
   });
   wv.addEventListener('did-navigate', () => {
@@ -365,6 +369,11 @@ function buildWebview(wsId, tab) {
     showErrorPage();
   });
   wv.addEventListener('found-in-page', (e) => bus.emit('find-result', e));
+  // tab audio (1.4.2 line): the guest's media pipeline drives the strip
+  // marker - playing adds it, pausing removes it; muting is a per-tab model
+  // flag (toggleMute) that keeps the marker visible in the muted style
+  wv.addEventListener('media-started-playing', () => { if (!tab.audio) { tab.audio = true; render(wsId); } });
+  wv.addEventListener('media-paused', () => { if (tab.audio) { tab.audio = false; render(wsId); } });
   wv.addEventListener('enter-html-full-screen', () => document.getElementById('app').classList.add('page-fs'));
   wv.addEventListener('leave-html-full-screen', () => document.getElementById('app').classList.remove('page-fs'));
 
@@ -660,6 +669,12 @@ export function render(wsId) {
     },
       fav,
       el('span', { class: 'title', text: t.title || (t.url.startsWith('pigeonhole://newtab') ? 'New Tab' : t.url) }),
+      (t.audio || t.muted) ? el('span', {
+        class: `audio ${t.muted ? 'muted' : ''}`,
+        html: icon(t.muted ? 'mute' : 'sound', 13),
+        title: t.muted ? 'Muted - click to unmute' : 'Audio playing - click to mute',
+        onclick: (e) => { e.stopPropagation(); toggleMute(wsId, t.id); }
+      }) : null,
       el('span', {
         class: 'close', html: icon(t.pinned ? 'pin' : 'close', 12),
         title: t.pinned ? 'Unpin tab' : 'Close tab',
@@ -794,6 +809,20 @@ function initTabDrag() {
   window.addEventListener('pointercancel', finish);
 }
 
+// ---------- tab audio (1.4.2 line) ----------
+// Mute is per-tab: a small speaker marks any tab whose guest is playing
+// sound, and clicking it mutes the guest for real (webview.setAudioMuted).
+// The muted flag survives suspension (re-applied at dom-ready) and lives in
+// the model, so background workspaces keep it too - the strip only repaints
+// for the active workspace, and switchWorkspace() re-renders on entry.
+export function toggleMute(wsId, tabId) {
+  const t = (tabs.get(wsId) || []).find(x => x.id === tabId);
+  if (!t) return;
+  t.muted = !t.muted;
+  try { webviewOf(wsId, t)?.setAudioMuted(t.muted); } catch { }
+  render(wsId);
+}
+
 // pinned tabs (beta.7): compact favicon-first tabs at the strip's left;
 // exempt from "close others". Pinning moves the tab to the front of the
 // pinned block, unpinning parks it after the last pinned tab.
@@ -845,6 +874,7 @@ function tabMenu(e, wsId, tabId) {
     items.push({ label: 'Move right', icon: 'chevR', action: () => moveTab(wsId, tabId, 1) });
   }
   items.push({ label: t && t.pinned ? 'Unpin tab' : 'Pin tab', icon: 'pin', action: () => togglePin(wsId, tabId) });
+  items.push({ label: t && t.muted ? 'Unmute tab' : 'Mute tab', icon: t && t.muted ? 'mute' : 'sound', action: () => toggleMute(wsId, tabId) });
   items.push({ sep: true });
   items.push({ label: 'Reload tab', icon: 'reload', action: () => { activateTab(wsId, tabId); reload(wsId); } });
   items.push({ label: 'Close other tabs', icon: 'close', action: () => { for (const x of [...l]) if (x.id !== tabId && !x.pinned) closeTab(wsId, x.id); } });

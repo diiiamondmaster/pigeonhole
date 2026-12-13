@@ -372,6 +372,129 @@ async function main() {
     /openInWorkspace\(wsId, payload\.url/.test(src.rmain),
     'runAction');
 
+  console.log('\n== W19. tab audio indicator + click-to-mute ==');
+  // (1.4.2 line): a guest playing sound marks its strip tile with a small
+  // speaker; clicking the marker mutes the guest FOR REAL (webview
+  // setAudioMuted, read back via isAudioMuted), and the tab menu offers the
+  // same control for silent tabs. Real guest clicks drive the media (a loop
+  // of a generated WAV), the marker is clicked in the chrome document, and
+  // the wiring is pinned at source level.
+  const wavB64 = ({ secs = 0.4, rate = 8000, amp = 0.3 } = {}) => {
+    const n = Math.floor(secs * rate);
+    const b = Buffer.alloc(44 + n * 2);
+    b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVE', 8);
+    b.write('fmt ', 12); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+    b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34);
+    b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+    for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(amp * 32767 * Math.sin(2 * Math.PI * 440 * i / rate)), 44 + i * 2);
+    return b.toString('base64');
+  };
+  const AUDIO_TARGET = `<!doctype html><html><body style="margin:0">
+<button id="play" style="position:absolute;left:8px;top:8px;width:80px;height:30px">play</button>
+<button id="stop" style="position:absolute;left:100px;top:8px;width:80px;height:30px">stop</button>
+<script>
+const a = new Audio('data:audio/wav;base64,${wavB64()}'); a.loop = true;
+document.getElementById('play').onclick = () => a.play();
+document.getElementById('stop').onclick = () => a.pause();
+</script></body></html>`;
+  fs.writeFileSync(path.join(ROOT, 'dev', 'audio-target.html'), AUDIO_TARGET);
+  await ev(async (port) => {
+    const st = await import('/js/state.js');
+    const tb = await import('/js/tabs.js');
+    const ws = st.getActiveWsId();
+    tb.navigate(ws, `http://127.0.0.1:${port}/audio-target.html`);
+    return ws;
+  }, SITE_PORT);
+  let aguest = null;
+  let w19 = 0;
+  while (!aguest && w19 < 15000) {
+    for (const ctx of browser.contexts()) for (const p of ctx.pages()) {
+      if (p.url().includes('audio-target.html')) aguest = p;
+    }
+    if (!aguest) await sleep(400), w19 += 400;
+  }
+  check('W19: setup - the guest loaded the audio target', !!aguest, aguest?.url());
+  if (aguest) {
+    await aguest.waitForTimeout(900);
+    const stripAudio = () => ev(() => {
+      const a = document.querySelector('#tabstrip .tab.active .audio');
+      return a ? { muted: a.classList.contains('muted'), title: a.title } : null;
+    });
+    const clickGuest = (x, y) => aguest.context().newCDPSession(aguest).then(cdp =>
+      cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 })
+        .then(() => cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 })));
+    const guestMuted = () => ev(async () => {
+      const st = await import('/js/state.js');
+      const tb = await import('/js/tabs.js');
+      const ws = st.getActiveWsId();
+      const t = tb.currentTab(ws);
+      const wv = document.querySelector(`.ws-view[data-ws="${ws}"] webview[data-tab="${t.id}"]`);
+      if (!wv) return null;
+      return typeof wv.isAudioMuted === 'function' ? wv.isAudioMuted() : null;
+    });
+    await clickGuest(40, 22);   // the play button - a REAL user gesture inside the guest
+    let a1 = null;
+    for (let i = 0; i < 20 && !a1; i++) { await sleep(300); a1 = await stripAudio(); }
+    check('W19: a guest playing sound marks the active strip tile', !!a1 && !a1.muted, JSON.stringify(a1));
+    await ev(() => { const a = document.querySelector('#tabstrip .tab.active .audio'); if (a) a.click(); return true; });
+    await sleep(400);
+    const m1 = await guestMuted();
+    check('W19: clicking the marker mutes the guest for real', m1 === true, `isAudioMuted=${m1}`);
+    const m1c = await stripAudio();
+    check('W19: the marker switches to its muted style', m1c && m1c.muted === true, JSON.stringify(m1c));
+    await ev(() => { const a = document.querySelector('#tabstrip .tab.active .audio'); if (a) a.click(); return true; });
+    await sleep(400);
+    const m2 = await guestMuted();
+    check('W19: clicking again unmutes while the audio keeps playing', m2 === false, `isAudioMuted=${m2}`);
+    await clickGuest(140, 22);  // the stop button
+    let gone = false;
+    for (let i = 0; i < 20; i++) { await sleep(300); if (!(await stripAudio())) { gone = true; break; } }
+    check('W19: paused media clears the marker', gone, JSON.stringify(await stripAudio()));
+    const menuMuted = await ev(async () => {
+      const tile = document.querySelector('#tabstrip .tab.active');
+      tile.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 300));
+      const mi = [...document.querySelectorAll('.ctx-menu .mi')].find(b => /Mute tab/.test(b.textContent));
+      if (!mi) return { found: false };
+      mi.click();
+      await new Promise(r => setTimeout(r, 400));
+      return { found: true, muted: await (async () => {
+        const st = await import('/js/state.js');
+        const tb = await import('/js/tabs.js');
+        const ws = st.getActiveWsId();
+        const wv = document.querySelector(`.ws-view[data-ws="${ws}"] webview[data-tab="${tb.currentTab(ws).id}"]`);
+        return wv && typeof wv.isAudioMuted === 'function' ? wv.isAudioMuted() : null;
+      })(), marker: !!document.querySelector('#tabstrip .tab.active .audio.muted') };
+    });
+    check('W19: the tab menu mutes a silent tab too', menuMuted.found && menuMuted.muted === true && menuMuted.marker === true, JSON.stringify(menuMuted));
+    const menuUnmuted = await ev(async () => {
+      const tile = document.querySelector('#tabstrip .tab.active');
+      tile.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 300));
+      const mi = [...document.querySelectorAll('.ctx-menu .mi')].find(b => /Unmute tab/.test(b.textContent));
+      if (!mi) return null;
+      mi.click();
+      await new Promise(r => setTimeout(r, 400));
+      const st = await import('/js/state.js');
+      const tb = await import('/js/tabs.js');
+      const ws = st.getActiveWsId();
+      const wv = document.querySelector(`.ws-view[data-ws="${ws}"] webview[data-tab="${tb.currentTab(ws).id}"]`);
+      return wv && typeof wv.isAudioMuted === 'function' ? wv.isAudioMuted() : null;
+    });
+    check('W19: the tab menu unmutes again', menuUnmuted === false, `isAudioMuted=${menuUnmuted}`);
+  }
+  const w19src = {
+    tabs: fs.readFileSync(path.join(ROOT, 'app/js/tabs.js'), 'utf8'),
+    icons: fs.readFileSync(path.join(ROOT, 'app/js/icons.js'), 'utf8')
+  };
+  check('W19: wiring tripwires - media events, mute reapply, menu entry, icons',
+    /media-started-playing/.test(w19src.tabs) && /media-paused/.test(w19src.tabs) &&
+    /setAudioMuted\(t\.muted\)/.test(w19src.tabs) &&
+    /if \(tab\.muted\) wv\.setAudioMuted\(true\)/.test(w19src.tabs) &&
+    /'Mute tab'/.test(w19src.tabs) &&
+    /sound: '<path/.test(w19src.icons) && /mute: '<path/.test(w19src.icons),
+    'tabs.js + icons.js');
+
   console.log(`\n==== ${pass} passed, ${fail} failed ====`);
   elec.kill(); try { await browser.close(); } catch { }
   staticSrv.close(); siteSrv.close();
