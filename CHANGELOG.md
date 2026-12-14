@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.4.2-beta.4 - 2026-12-14 (beta channel)
+
+**Duplicate tab - the one Chrome tab action identity workspaces actually need.**
+
+- Right-clicking a strip tile now offers **Duplicate tab**: a second live
+  copy of the same page under the SAME identity - its cookies, storage and
+  proxy route apply - as a fresh webview, so the isolation model stays
+  per-tab. The duplicate carries the source's URL and pin state, lands
+  immediately to its right, takes focus, and starts unmuted. The pinned
+  path keeps the pin parked next to the source with the pins-first
+  partition intact.
+- The wsswitch suite grew a W21 block (7 checks): a real right-click drives
+  the menu end-to-end (the duplicate lands right of the source and takes
+  focus), a duplicated PIN stays pinned next to its source, and the wiring
+  is pinned at source level. Gate baseline 470 -> 500 checks - the gate was
+  rebuilt again after a full sandbox recycle (recycle #12): full triage,
+  19 suites (test-autofill stays excluded while its sandbox segfault is
+  diagnosed), and the GATE STATE now lives in-repo (docs/BACKLOG.md) so a
+  recycle can no longer erase it.
+- test(e2e): the C2 right-click is stabilized - the strip repaints on every
+  render and a toast can overlay it, so the blind coordinate click landed
+  on the wrong element under full-suite load; the click now waits for the
+  cursor to sit on a tab (was clean solo, red in the gate).
+
 ## 1.4.2-beta.3 - 2026-12-13 (beta channel)
 
 **Middle-click opens a background tab - the mouse habit, finally.**

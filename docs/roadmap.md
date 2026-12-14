@@ -218,6 +218,9 @@ the closed boot-attribution work (post-beta.9).
   opens a BACKGROUND tab of the same workspace (plain middle-clicks keep
   autoscroll), and the guest menu's "Open link/image in new tab" plus the
   selection search open in the background instead of stealing focus.
+- v1.4.2-beta.4 - duplicate tab: right-click a strip tile and Duplicate
+  tab opens a second live copy of the page under the same identity, landed
+  right of the source, focused, pin-aware (a duplicated pin stays pinned).
 
 ## Later
 
