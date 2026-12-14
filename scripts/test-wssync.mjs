@@ -407,8 +407,8 @@ async function main() {
   check('SW10d undoClose and the menu Reopen entries share the reopenClosed path',
     tsrc10.includes('function reopenClosed(wsId, item)') && tsrc10.includes('return reopenClosed(wsId, item);') &&
     tsrc10.includes('action: () => reopenClosed(wsId, c)'));
-  check('SW10d every reorder path funnels through partitionPinned (finish + moveTab + reopen)',
-    (tsrc10.match(/partitionPinned\(l\);/g) || []).length === 3 && tsrc10.includes('function partitionPinned(l)'));
+  check('SW10d every reorder path funnels through partitionPinned (finish + moveTab + reopen + duplicate)',
+    (tsrc10.match(/partitionPinned\(l\);/g) || []).length === 4 && tsrc10.includes('function partitionPinned(l)'));
   check('SW10d moveTab clamps at the group boundary (both sides coerced - makeTab tabs carry no pinned field)',
     tsrc10.includes('if (!!t.pinned !== !!l[j].pinned) return;'));
 
