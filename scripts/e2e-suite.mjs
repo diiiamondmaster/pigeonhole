@@ -332,11 +332,30 @@ async function main() {
     const after = await ev(async ([ws]) => (await import('/js/tabs.js')).list(ws).map(t => t.id), [ws]);
     check('moveTab reorders the array', after[0] === before[2], JSON.stringify({ before, after }));
     // right-click a tab -> menu shows Move left/right
-    const r = await page.evaluate(() => { const t = document.querySelectorAll('#tabstrip .tab')[1]; if (!t) return null; const b = t.getBoundingClientRect(); return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2), n: document.querySelectorAll('#tabstrip .tab').length }; });
-    console.log('  [c2] right-click target:', JSON.stringify(r));
-    await page.mouse.click(r.x, r.y, { button: 'right' });
-    await page.waitForTimeout(300);
-    const menuText = await page.evaluate(() => document.querySelector('#menuRoot')?.innerText || '');
+    // wait for a stable click target: the strip repaints on every render and a
+    // toast can briefly overlay the strip, so a blind coordinate click lands on
+    // the wrong element under load (run 39: flaky under the full suite, clean
+    // solo). Click only when elementFromPoint is inside a tab, retry a few times.
+    let menuText = '';
+    for (let attempt = 0; attempt < 5 && !/Move left/.test(menuText); attempt++) {
+      const r = await page.evaluate(() => {
+        for (let i = 0; i < 20; i++) {
+          const t = document.querySelectorAll('#tabstrip .tab')[1];
+          if (!t) return null;
+          const b = t.getBoundingClientRect();
+          const x = Math.round(b.x + b.width / 2), y = Math.round(b.y + b.height / 2);
+          if (document.elementFromPoint(x, y)?.closest('.tab')) return { x, y, n: document.querySelectorAll('#tabstrip .tab').length };
+          return null;
+        }
+      });
+      console.log('  [c2] right-click target:', JSON.stringify(r));
+      if (r) {
+        await page.mouse.click(r.x, r.y, { button: 'right' });
+        await page.waitForTimeout(300);
+        menuText = await page.evaluate(() => document.querySelector('#menuRoot')?.innerText || '');
+      }
+      if (!/Move left/.test(menuText)) { await page.keyboard.press('Escape'); await page.waitForTimeout(700); }
+    }
     check('tab context menu offers move actions', /Move left/.test(menuText) && /Move right/.test(menuText), menuText);
     await page.keyboard.press('Escape');
   }
