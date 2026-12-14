@@ -44,7 +44,9 @@ const DEFAULT_SETTINGS = {
   poolAutoNewWorkspaces: true,  // free pool: route new workspaces automatically
   poolBlockCountries: 'RU,BY,HK,CN,MO,KP,IR,SY,CU',
   poolTestSites: [],
-  fpProtect: true,           // 1.5: per-workspace device profiles (fingerprint protection)          // extra sites the pool tests exits against (max 4)   // pool exits never come from these (ISO codes)
+  fpProtect: true,
+  stripTracking: true,       // 1.5: drop utm_/fbclid/gclid... from page addresses
+  httpsOnlyPool: true,       // 1.5: upgrade plain http:// on free community exits           // 1.5: per-workspace device profiles (fingerprint protection)          // extra sites the pool tests exits against (max 4)   // pool exits never come from these (ISO codes)
   vaultEncrypted: false,
   downloadsDir: ''
 };
@@ -512,7 +514,7 @@ class Store {
   setSettings(patch) {
     const allowed = ['searchEngine', 'identityMode', 'identityBase', 'identityPadding', 'identityStart',
       'pwLength', 'pwSymbols', 'autoFillOnLoad', 'autoDetectSuccess', 'betaUpdates', 'downloadsDir',
-      'uiScale', 'tileSize', 'theme', 'wsAnim'];
+      'uiScale', 'tileSize', 'theme', 'wsAnim', 'fpProtect', 'stripTracking', 'httpsOnlyPool'];
     for (const k of allowed) {
       if (k in patch) this.state.settings[k] = patch[k];
     }
@@ -531,6 +533,7 @@ class Store {
       pwSymbols: s.pwSymbols, autoFillOnLoad: s.autoFillOnLoad, autoDetectSuccess: s.autoDetectSuccess,
       betaUpdates: !!s.betaUpdates, vaultEncrypted: s.vaultEncrypted, downloadsDir: s.downloadsDir, hasSharedPassword: !!s.sharedPassword,
       uiScale: s.uiScale, tileSize: s.tileSize, wsAnim: !!s.wsAnim, theme: s.theme || 'dark',
+      fpProtect: s.fpProtect !== false, stripTracking: s.stripTracking !== false, httpsOnlyPool: s.httpsOnlyPool !== false,
       adshield: { level: s.adshield.level, sites: { ...s.adshield.sites } }
     };
   }
@@ -576,6 +579,8 @@ class Store {
         proxy: this.sanitizeProxy(w.proxy),
         userAgent: typeof w.userAgent === 'string' ? w.userAgent : '',
         mobile: !!w.mobile,
+        block3pCookies: !!w.block3pCookies,
+        httpAllow: Array.isArray(w.httpAllow) ? [...w.httpAllow] : [],
         fp: w.fp ? { on: w.fp.on !== false, off: Array.isArray(w.fp.off) ? [...w.fp.off] : [], createdAt: w.fp.createdAt || 0 } : { on: true, off: [], createdAt: 0 },
         group: w.group || null,
         updatedAt: w.updatedAt || w.createdAt || 0,

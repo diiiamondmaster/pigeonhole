@@ -485,6 +485,7 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     if (patch.wsAnim != null) out.wsAnim = !!patch.wsAnim;
     if (typeof patch.adshieldLevel === 'string') out.adshieldLevel = ['basic', 'standard', 'strict'].includes(patch.adshieldLevel) ? patch.adshieldLevel : 'standard';
     if (patch.poolAutoNewWorkspaces != null) out.poolAutoNewWorkspaces = !!patch.poolAutoNewWorkspaces;
+    for (const k of ['fpProtect', 'stripTracking', 'httpsOnlyPool']) if (patch[k] != null) out[k] = !!patch[k];
     if (typeof patch.poolBlockCountries === 'string') out.poolBlockCountries = [...new Set(patch.poolBlockCountries.toUpperCase().split(/[\s,;]+/).filter(x => /^[A-Z]{2}$/.test(x)))].join(',');
     const saved = store.setSettings(out);
     applyWindowTheme(getWindow(), saved.theme);   // keep the window bg in sync (no flash on next boot)
@@ -526,6 +527,21 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     const r = store.removeLinkedIdentity(wsId);
     send('state-changed', { reason: 'ws-identity', wsId });
     return r;
+  });
+
+  // 1.5 per-workspace privacy: third-party cookies, plain-HTTP exceptions
+  ipcMain.handle('ph:ws-privacy', (_e, wsId, patch) => {
+    if (!WS_ID.test(wsId || '')) throw bad('bad id');
+    const ws = store.getWorkspace(wsId);
+    if (!ws) throw bad('no such workspace');
+    const p = patch && typeof patch === 'object' ? patch : {};
+    if (p.block3pCookies != null) ws.block3pCookies = !!p.block3pCookies;
+    if (!Array.isArray(ws.httpAllow)) ws.httpAllow = [];
+    if (typeof p.allowHttp === 'string' && /^[a-z0-9.-]{1,253}$/i.test(p.allowHttp) && !ws.httpAllow.includes(p.allowHttp.toLowerCase())) ws.httpAllow.push(p.allowHttp.toLowerCase());
+    if (typeof p.disallowHttp === 'string') ws.httpAllow = ws.httpAllow.filter(h => h !== p.disallowHttp);
+    store.save();
+    send('state-changed', { reason: 'ws-privacy', wsId });
+    return { block3pCookies: !!ws.block3pCookies, httpAllow: [...ws.httpAllow] };
   });
 
   // 1.5 device profile (fingerprint protection) per workspace

@@ -36,6 +36,7 @@ function loadInjectSources() {
 
 // helper scripts run in Pigeonhole's own isolated world (see trust.js)
 const { PH_WORLD } = require('./trust');
+const privacy = require('./privacy');
 
 // ===================== blocking lists =====================
 // Basic tier + Tracker Shield: analytics / ad beacons, deliberately
@@ -256,6 +257,17 @@ function applyToSession(ses, wsIdHint) {
 
   try {
     ses.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (details, cb) => {
+      // 1.5 privacy: plain HTTP never crosses a free community exit (the
+      // volunteer operator could read and rewrite it), and click-tracking
+      // parameters are dropped from page addresses before they are sent
+      try {
+        const up = privacy.httpsUpgrade(details.url, wsId);
+        if (up) return cb({ redirectURL: up });
+        if ((details.resourceType === 'mainFrame' || details.resourceType === 'subFrame') && store.state.settings.stripTracking !== false) {
+          const clean = privacy.stripTracking(details.url);
+          if (clean) return cb({ redirectURL: clean });
+        }
+      } catch { }
       if (details.resourceType === 'mainFrame') return cb({});
       const url = details.url;
       // Ad Shield first - its Basic tier is a superset of the tracker list,

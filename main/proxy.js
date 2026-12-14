@@ -66,10 +66,11 @@ async function measureExitTimezone(wsId, ses, proxyRules) {
   for (let i = 0; i < 2 && !tz; i++) {
     try {
       const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 12000);
-      const r = await ses.fetch('http://ip-api.com/json/?fields=status,countryCode,timezone', { signal: ctl.signal, bypassCustomProtocolHandlers: true });
+      // HTTPS (1.5): the lookup crosses the community exit - keep it sealed
+      const r = await ses.fetch('https://ipwho.is/?fields=success,country_code,timezone', { signal: ctl.signal, bypassCustomProtocolHandlers: true });
       clearTimeout(t);
       const j = await r.json();
-      if (j && j.status === 'success') { tz = String(j.timezone || ''); cc = String(j.countryCode || '').toUpperCase(); }
+      if (j && j.success && j.timezone && j.timezone.id) { tz = String(j.timezone.id); cc = String(j.country_code || '').toUpperCase(); }
     } catch { await new Promise(r => setTimeout(r, 3000)); }
   }
   const ws = store.getWorkspace(wsId);

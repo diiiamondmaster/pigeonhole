@@ -461,8 +461,12 @@ export async function settingsModal(activeTab = 'general') {
         buildSyncSection())),
 
     privacy: () => el('div', {},
+      section('Privacy protections',
+        toggleRow('Device profiles (fingerprint protection)', 'Every workspace looks like its own ordinary computer to sites - and the same one on every visit. Per-workspace switches and per-site exceptions live in each workspace\u2019s settings.', st.fpProtect !== false, async (v) => { await PH().settings.set({ fpProtect: v }); }),
+        toggleRow('Remove tracking tags from links', 'Drops click and campaign identifiers (utm_\u2026, fbclid, gclid, msclkid, \u2026) from page addresses before they are sent. Pages load the same.', st.stripTracking !== false, async (v) => { await PH().settings.set({ stripTracking: v }); }),
+        toggleRow('HTTPS only on free proxy exits', 'Plain http:// pages are upgraded to https:// in workspaces on the free pool - a volunteer exit operator could read and change unencrypted pages. A site with no HTTPS will not load there; allow it per workspace or use Direct.', st.httpsOnlyPool !== false, async (v) => { await PH().settings.set({ httpsOnlyPool: v }); })),
       section('What Pigeonhole stores',
-        el('p', { style: { fontSize: '12px', color: 'var(--text-dim)', lineHeight: '1.65' }, text: 'Everything lives on this computer, in the app data folder: one state file (workspaces, settings, vault) plus one isolated browser profile per workspace. The app itself makes no network requests except loading the pages you visit - and one background check of the GitHub Releases feed (api.github.com) that powers the built-in updater. There is no telemetry, no analytics, no account.' }),
+        el('p', { style: { fontSize: '12px', color: 'var(--text-dim)', lineHeight: '1.65' }, text: 'Everything lives on this computer, in the app data folder: one state file (workspaces, settings, vault) plus one isolated browser profile per workspace. No telemetry, no analytics, no account. Besides the pages you visit, the app itself talks to: GitHub (update checks and downloads), the public proxy lists and their test targets (Google, Cloudflare, AWS sign-up/sign-in pages) when the free pool is in use - from your own connection, so those sites see that you test proxies - ip-api.com (country/timezone of candidate proxies, plain HTTP, no browsing data), and Tailscale\u2019s servers when you use a Tailscale exit.' }),
         st.vaultEncrypted
           ? el('div', { class: 'pill success', text: 'Passwords encrypted with the OS credential store' })
           : el('div', { class: 'pill danger', text: 'OS credential store unavailable - vault stored in plain text' })),
@@ -962,11 +966,27 @@ export async function wsSettingsModal(wsId, opts = {}) {
   });
   const fpNew = el('button', { class: 'btn btn-sm btn-ghost', text: 'New device profile', title: 'Sites will see a different computer from now on - remembered-device sign-ins may ask you to verify again',
     onclick: async () => { await PH().workspaces.fingerprint(w.id, { regenerate: true }); try { Tabs.reload(w.id); } catch { } toast({ title: 'New device profile', sub: 'Sites now see a different computer in this workspace. Expect "new device" checks on sign-ins.', ic: 'check', timeout: 6000 }); } });
+  // 1.5 third-party cookies + plain-HTTP exceptions (per workspace)
+  const tpBox = el('input', { type: 'checkbox' });
+  tpBox.checked = !!w.block3pCookies;
+  tpBox.addEventListener('change', async () => {
+    await PH().workspaces.privacy(w.id, { block3pCookies: tpBox.checked });
+    try { Tabs.reload(w.id); } catch { }
+    toast({ title: tpBox.checked ? 'Third-party cookies blocked' : 'Third-party cookies allowed', sub: tpBox.checked ? 'Embedded trackers get no cookies in this workspace. If a "Sign in with\u2026" button or an embedded login stops working, turn this off.' : 'Embedded content can use cookies again, as in Chrome.', ic: 'check', timeout: 6000 });
+  });
+  const httpList = el('div', { style: { marginTop: '4px' } });
+  const renderHttp = (list) => httpList.replaceChildren(...(list || []).map(h => el('span', { class: 'pill', style: { marginRight: '6px', display: 'inline-flex', gap: '4px', alignItems: 'center' } }, el('span', { text: 'http ok: ' + h }),
+    el('button', { class: 'icon-btn sm', html: icon('close', 11), onclick: async () => { const r = await PH().workspaces.privacy(w.id, { disallowHttp: h }); renderHttp(r.httpAllow); } }))),
+    curHost && !(list || []).includes(curHost) && /^http:/i.test(Tabs.currentTab(w.id)?.url || '') ? el('button', { class: 'btn btn-sm btn-ghost', text: `Allow plain HTTP for ${curHost}`, onclick: async () => { const r = await PH().workspaces.privacy(w.id, { allowHttp: curHost }); renderHttp(r.httpAllow); } }) : null);
+  renderHttp(w.httpAllow);
   const fpSection = section('Device profile (fingerprint protection)',
     el('label', { class: 'row', style: { gap: '8px', alignItems: 'center', cursor: 'pointer', fontSize: '12.5px', fontWeight: 550 } }, fpBox, el('span', { text: 'Give this workspace its own device fingerprint' })),
     el('div', { style: { fontSize: '11px', color: 'var(--text-faint)', marginTop: '6px' }, text: 'Sites can recognise a computer from how it draws graphics, plays audio and what its graphics card reports - the same in every workspace, so they could tell your workspaces apart from each other only by cookies and IP. With this on, each workspace looks like its own ordinary computer, and the SAME one on every visit (changing on every visit would look like a bot). Nothing visible changes.' }),
     fpOffList,
-    el('div', { class: 'row', style: { marginTop: '8px', gap: '8px' } }, fpNew));
+    el('div', { class: 'row', style: { marginTop: '8px', gap: '8px' } }, fpNew),
+    el('label', { class: 'row', style: { gap: '8px', alignItems: 'center', cursor: 'pointer', fontSize: '12.5px', fontWeight: 550, marginTop: '12px' } }, tpBox, el('span', { text: 'Block third-party cookies' })),
+    el('div', { style: { fontSize: '11px', color: 'var(--text-faint)', marginTop: '4px' }, text: 'Stops embedded trackers and ad frames from recognising you across sites within this workspace. Some embedded logins (\u201cSign in with\u2026\u201d pop-ins) need them.' }),
+    httpList);
 
   const mobileSection = section('Device',
     el('label', { class: 'row', style: { gap: '8px', alignItems: 'center', cursor: 'pointer', fontSize: '12.5px', fontWeight: 550 } }, mobBox, el('span', { text: 'Mobile mode - present this workspace as a phone' })),
