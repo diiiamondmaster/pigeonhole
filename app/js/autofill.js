@@ -351,8 +351,11 @@ export function siteFillScript(v) {
 export async function runIn(wv, script) {
   if (!wv) return null;
   try {
-    const result = await wv.executeJavaScript(script, false);
-    return result;
+    // isolated world via the main process (see ph:guest-exec); the plain
+    // webview path is only a fallback for an older preload
+    const g = window.pigeonhole && window.pigeonhole.guest;
+    if (g && typeof wv.getWebContentsId === 'function') return await g.exec(wv.getWebContentsId(), script);
+    return await wv.executeJavaScript(script, false);
   } catch { return null; }
 }
 

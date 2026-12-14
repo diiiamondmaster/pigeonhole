@@ -163,7 +163,7 @@ let blind = null;   // null = not probed yet; cached after the first guest
 // restore all the time.
 async function injectForGuest(wc) {
   if (blind === null) {
-    try { blind = !!(await wc.executeJavaScript(PROBE_JS, true)); }
+    try { blind = !!(await wc.executeJavaScriptInIsolatedWorld(require('./trust').PH_WORLD, [{ code: PROBE_JS }], true)); }
     catch { blind = false; }   // can't ask -> assume healthy (no aliases)
   }
   try { await wc.insertCSS(cssFor(blind)); } catch { }

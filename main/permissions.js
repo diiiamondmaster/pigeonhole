@@ -31,6 +31,12 @@ const ALWAYS_DENY = new Set([
   'file-system', 'idle-detection', 'push'
 ]);
 
+// kinds that are prompted for, so their CHECK must reflect the user's answer
+const CHECKED = new Set([
+  'notifications', 'geolocation', 'media', 'clipboard-read', 'sensors',
+  'display-capture'
+]);
+
 // everything else (media, geolocation, notifications, clipboard-read,
 // display-capture, storage-access, ...) -> prompt, with "always allow this
 // site" persistence
@@ -47,6 +53,27 @@ const originOfWc = (wc) => {
 function attach(ses) {
   if (!ses || ses.__phPerms) return;
   ses.__phPerms = true;
+  try {
+    // Permission CHECKS (navigator.permissions.query, Notification.permission,
+    // device labels) used Electron's default, which answers "granted" for
+    // everything: a fresh workspace reported notifications=granted without
+    // ever asking - something no real Chrome profile does and a classic
+    // automation tell for risk engines. Prompted kinds now report granted
+    // only after the user allowed them for that origin.
+    ses.setPermissionCheckHandler((wc, permission, requestingOrigin, details) => {
+      try {
+        if (ALWAYS_ALLOW.has(permission)) return true;
+        if (ALWAYS_DENY.has(permission)) return false;
+        if (!CHECKED.has(permission)) return true;   // engine-internal checks keep the default
+        let origin = '';
+        try { origin = new URL(requestingOrigin || (details && details.requestingUrl) || '').origin; } catch { }
+        if (!origin || origin === 'null') return false;
+        const kind = permission === 'media' ? ((details && details.mediaType) || 'media') : permission;
+        const saved = ((store && store.state.settings.permissions) || {})[origin] || [];
+        return saved.includes(kind);
+      } catch { return false; }
+    });
+  } catch { }
   try {
     ses.setPermissionRequestHandler((wc, permission, callback, details) => {
       try {

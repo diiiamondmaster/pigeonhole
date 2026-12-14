@@ -210,6 +210,20 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     return saved;
   });
 
+  // ---------- guest helper scripts (isolated world) ----------
+  // The chrome renderer's autofill/detection scripts used to run through
+  // <webview>.executeJavaScript - the PAGE's main world, where every
+  // window.__ph* marker was visible to the site's own scripts (risk engines
+  // enumerate globals). They run in Pigeonhole's isolated world now: same
+  // DOM, separate JS globals.
+  ipcMain.handle('ph:guest-exec', async (_e, wcId, code) => {
+    if (!Number.isInteger(wcId) || typeof code !== 'string' || code.length > 512 * 1024) throw bad('bad guest exec');
+    const { webContents } = require('electron');
+    const wc = webContents.fromId(wcId);
+    if (!wc || wc.isDestroyed() || wc.getType() !== 'webview') throw bad('no such guest');
+    return wc.executeJavaScriptInIsolatedWorld(require('./trust').PH_WORLD, [{ code }], false);
+  });
+
   // ---------- per-workspace user agent ----------
   // Saves the override (empty string = back to the default identity) and
   // stamps it onto the live session right away - workspaces without a session
@@ -224,6 +238,7 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     try {
       session.fromPartition('persist:' + wsId).setUserAgent(saved || app.userAgentFallback);
     } catch { }
+    try { require('./trust').refreshWorkspace(wsId); } catch { }
     send('state-changed', { reason: 'ws-useragent', wsId });
     send('ua-applied', { wsId, userAgent: saved || app.userAgentFallback });
     return saved;

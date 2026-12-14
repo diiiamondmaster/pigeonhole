@@ -22,6 +22,11 @@ protocol.registerSchemesAsPrivileged([
 // pages use - calls keep working, the direct-UDP shortcut is gone.
 app.commandLine.appendSwitch('webrtc-ip-handling-policy', 'disable_non_proxied_udp');
 
+// browser trust: pages see a plain Google Chrome (UA, client hints,
+// window.chrome). Required before the store so userAgentFallback is in place
+// before any session exists.
+const trust = require('./trust');
+
 const { store } = require('./store');
 const { registerIpc } = require('./ipc');
 const { buildAppMenu, buildGuestMenu } = require('./menus');
@@ -39,6 +44,10 @@ const netwatch = require('./netwatch');
 const applock = require('./applock');
 const traffic = require('./traffic');
 const permissions = require('./permissions');
+trust.setResolver((wsId) => {
+  const w = (wsId && store.getWorkspace(wsId)) || {};
+  return { userAgent: w.userAgent || '', timezone: w.timezone || '' };
+});
 const IS_DEV = !!process.env.PH_DEV || !!process.argv.includes('--dev');
 // test hatch (E2E only): software rendering without the GPU process - two
 // concurrent app instances (the LAN sync suite) exhaust the sandbox's GPU
@@ -196,6 +205,8 @@ function sessionForPartition(partition) {
 
 app.on('web-contents-created', (_ev, wc) => {
   if (!isGuestOf(wc)) return;
+  // first, before the guest's first navigation commits
+  try { trust.guard(wc, wsIdOfWebContents(wc)); } catch { }
 
   // partitions created implicitly by <webview> tags need the internal
   // protocol + download handling + extension wiring attached as well.
@@ -277,8 +288,9 @@ app.on('web-contents-created', (_ev, wc) => {
     }
   });
   wc.on('dom-ready', () => {
-    try { wc.executeJavaScript(GUEST_WHEEL_ZOOM_SCRIPT, false); } catch { }
-    try { wc.executeJavaScript(GUEST_MIDCLICK_SCRIPT, false); } catch { }
+    // isolated world: the page never sees our listeners' globals
+    try { wc.executeJavaScriptInIsolatedWorld(trust.PH_WORLD, [{ code: GUEST_WHEEL_ZOOM_SCRIPT }]).catch(() => { }); } catch { }
+    try { wc.executeJavaScriptInIsolatedWorld(trust.PH_WORLD, [{ code: GUEST_MIDCLICK_SCRIPT }]).catch(() => { }); } catch { }
   });
   let lastWheelZoomAt = 0;
   wc.on('console-message', (...args) => {
@@ -428,6 +440,7 @@ function createWindow() {
   // the preload listener is installed before page scripts run, so a replay
   // after did-finish-load is always received
   mainWindow.webContents.on('did-finish-load', flushPhEventBacklog);
+  mainWindow.webContents.on('did-finish-load', () => { trust.learnFrom(mainWindow.webContents).catch(() => { }); });
   mainWindow.webContents.on('did-finish-load', () => bootMark('did-finish-load'));
   // dom-ready splits the page's HTML+CSS+sync-script eval from the full load
   // event; together with the preload marks it completes the spawn-vs-parse

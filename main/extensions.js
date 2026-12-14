@@ -32,6 +32,9 @@ function loadInjectSources() {
   try { GCN_SRC = fs.readFileSync(path.join(INJECT_DIR, 'gconsent.js'), 'utf8'); } catch (e) { console.error('[ext] gconsent.js missing', e.message); }
 }
 
+// helper scripts run in Pigeonhole's own isolated world (see trust.js)
+const { PH_WORLD } = require('./trust');
+
 // ===================== blocking lists =====================
 // Basic tier + Tracker Shield: analytics / ad beacons, deliberately
 // conservative. Login SDKs (connect.facebook.net, accounts.google.com,
@@ -319,16 +322,16 @@ async function injectForGuest(wc) {
     const tail = on
       ? VSC_SRC + ';window.__phVSC&&window.__phVSC.setEnabled(true);void 0'
       : 'window.__phVSC&&window.__phVSC.setEnabled(false);void 0';
-    try { await wc.executeJavaScript(tail, false); } catch { }
+    try { await wc.executeJavaScriptInIsolatedWorld(PH_WORLD, [{ code: tail }]); } catch { }
   }
   if (ADS_SRC) {
     const css = adshieldCssFor(origin);
-    try { await wc.executeJavaScript('(' + ADS_SRC + ')(' + JSON.stringify(css) + ');void 0', false); } catch { }
+    try { await wc.executeJavaScriptInIsolatedWorld(PH_WORLD, [{ code: '(' + ADS_SRC + ')(' + JSON.stringify(css) + ');void 0' }]); } catch { }
   }
   // Google consent wall: one pass at dom-ready, no state, no toggle needed
   // beyond the extension switch
   if (GCN_SRC && extEnabled('gconsent')) {
-    try { await wc.executeJavaScript(GCN_SRC + ';void 0', false); } catch { }
+    try { await wc.executeJavaScriptInIsolatedWorld(PH_WORLD, [{ code: GCN_SRC + ';void 0' }]); } catch { }
   }
 }
 

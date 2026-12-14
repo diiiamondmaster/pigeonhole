@@ -22,6 +22,11 @@ ipcRenderer.on('ph-event', (_e, data) => { if (phEarlyOn) phEarly.push(data); })
 
 contextBridge.exposeInMainWorld('pigeonhole', {
   state: () => invoke('ph:state'),
+  // helper scripts for guest pages run in Pigeonhole's isolated world, never
+  // the page's own (no globals, no patched prototypes for sites to find)
+  guest: {
+    exec: (wcId, code) => invoke('ph:guest-exec', wcId, code)
+  },
   workspaces: {
     create: (opts) => invoke('ph:ws-create', opts),
     duplicate: (wsId) => invoke('ph:ws-duplicate', wsId),
