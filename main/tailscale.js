@@ -23,6 +23,7 @@ let upProc = null;
 let daemonLog = [];
 let lastUpError = '';
 let autoConnected = false;
+let unattendedSet = false;
 
 const PIPE = '\\\\.\\pipe\\pigeonhole-tailscale';
 const stateDir = () => path.join(app.getPath('userData'), 'tailscale');
@@ -114,7 +115,7 @@ async function login({ fresh = false } = {}) {
   // 1.5.0-beta.11: a sign-in already in progress keeps its link. Every click
   // used to restart it with --reset, which invalidated the link the user was
   // approving in the browser at that very moment.
-  if (!fresh && upProc && upProc.exitCode == null && lastAuth && Date.now() - lastAuth.at < 9 * 60 * 1000) {
+  if (!fresh && lastAuth && Date.now() - lastAuth.at < 9 * 60 * 1000 && (await status()).phase === 'needs-login') {
     return { ok: true, needsLogin: true, url: lastAuth.url, qr: lastAuth.qr, reused: true };
   }
   try { if (upProc) upProc.kill(); } catch { }
@@ -124,7 +125,12 @@ async function login({ fresh = false } = {}) {
     const done = (v) => { if (!settled) { settled = true; resolve(v); } };
     let errBuf = '';
     upProc = spawn(path.join(dir, 'tailscale.exe'), ['--socket=' + PIPE, 'up', '--json', '--hostname=' + hostName(),
-      '--shields-up', '--accept-dns=false', '--accept-routes=false', ...(fresh || !lastAuth ? ['--reset'] : [])], { windowsHide: true });
+      // --unattended (1.5.1-beta.2): on Windows, tailscaled DROPS a pending
+      // sign-in - and goes offline - the moment the client that started it
+      // disconnects ("client disconnected ... disconnecting"), unless the
+      // node runs unattended. That is why approving the link in the browser
+      // changed nothing: the link was already dead. Measured in the VM.
+      '--shields-up', '--accept-dns=false', '--accept-routes=false', '--unattended', ...(fresh || !lastAuth ? ['--reset'] : [])], { windowsHide: true });
     upProc.stderr.on('data', (d) => { errBuf = (errBuf + String(d)).slice(-600); });
     upProc.stdout.on('data', (d) => {
       buf += String(d);
@@ -166,6 +172,9 @@ async function status() {
   try { j = JSON.parse(r.out); } catch { }
   if (!j) return { installed: true, phase: 'starting', port: cfg().port };
   if (j.BackendState === 'Stopped' && !autoConnected) { autoConnected = true; connect().catch(() => { }); }
+  if (j.AuthURL && (!lastAuth || lastAuth.url !== j.AuthURL)) lastAuth = { url: j.AuthURL, qr: '', at: Date.now() };
+  // an older build left this device without unattended mode: fix it in place
+  if (j.BackendState === 'Running' && !unattendedSet) { unattendedSet = true; cli(['set', '--unattended']).catch(() => { }); }
   const peers = Object.values(j.Peer || {});
   const cur = peers.find(p => p.ExitNode);
   // every device in the tailnet (1.5.1): online state, OS, whether it can be
@@ -185,7 +194,7 @@ async function status() {
   return {
     installed: true, phase, backendState: bs,
     health: (Array.isArray(j.Health) ? j.Health : []).map(h => String(h).slice(0, 200)).slice(0, 6),
-    signingIn: !!(upProc && upProc.exitCode == null && lastAuth),
+    signingIn: !!(lastAuth && j.BackendState === 'NeedsLogin'),
     lastError: lastUpError || '',
     log: daemonLog.slice(-6),
     self: j.Self ? { name: (j.Self.HostName || '').replace(/\.$/, ''), ip: (j.Self.TailscaleIPs || [])[0] || '' } : null,
@@ -241,7 +250,7 @@ async function clearExit() {
 
 async function connect() {
   await ensureDaemon();
-  const r = await cli(['up', '--hostname=' + hostName(), '--shields-up', '--accept-dns=false', '--accept-routes=false', '--timeout=20s'], { timeout: 30000 });
+  const r = await cli(['up', '--hostname=' + hostName(), '--shields-up', '--accept-dns=false', '--accept-routes=false', '--unattended', '--timeout=20s'], { timeout: 30000 });
   if (!r.ok) lastUpError = (r.err || '').trim().split('\n').pop() || '';
   return status();
 }
