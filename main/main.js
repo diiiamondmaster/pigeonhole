@@ -659,6 +659,7 @@ app.whenReady().then(async () => {
 
   // free proxy pool: load the cached verified exits and warm/refresh as needed
   pool.init();
+  try { require('./tailscale').init(store, (type, payload) => emitPhEvent(type, payload)); } catch { }
   // one-time upgrade: existing never-configured workspaces get pool exits
   pool.migrate().catch(() => { });
   bootMark('pool-ready');

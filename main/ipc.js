@@ -337,6 +337,25 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
   // public IP) right now - the UI turns this into a non-intrusive warning
   ipcMain.handle('ph:pool-dupes', () => pool.exitDupes());
   ipcMain.handle('ph:pool-health', () => pool.exitHealth());
+  // 1.5 Tailscale exits: Pigeonhole's private proxy-only node
+  const ts = require('./tailscale');
+  ipcMain.handle('ph:ts-status', () => ts.status());
+  ipcMain.handle('ph:ts-login', () => ts.login());
+  ipcMain.handle('ph:ts-logout', () => ts.logout());
+  ipcMain.handle('ph:ts-use', async (_e, wsId, ip, name) => {
+    if (!WS_ID.test(wsId || '')) throw bad('bad id');
+    const saved = await ts.useExit(wsId, String(ip || ''), String(name || ''));
+    for (const w of store.state.workspaces) {
+      if (w.proxy && w.proxy.source === 'tailscale') {
+        try { await applyWorkspaceProxy(w.id, session.fromPartition('persist:' + w.id), { force: true }); } catch { }
+        send('proxy-applied', { wsId: w.id, proxy: store.sanitizeProxy(w.proxy), reload: w.id === wsId });
+      }
+    }
+    send('state-changed', { reason: 'ws-proxy', wsId });
+    return saved;
+  });
+  ipcMain.handle('ph:open-external', (_e, url) => { if (/^https:\/\/login\.tailscale\.com\//.test(String(url || '')) || /^https:\/\/tailscale\.com\//.test(String(url || ''))) shell.openExternal(String(url)); return true; });
+
   // 1.5 exit browser / per-site finder / per-workspace filter + lock
   ipcMain.handle('ph:pool-list', () => pool.list({ limit: 120 }));
   ipcMain.handle('ph:pool-sites', () => pool.sites());

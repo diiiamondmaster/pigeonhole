@@ -846,6 +846,7 @@ function exitDupes() {
   const groups = new Map();
   for (const w of store.state.workspaces) {
     if (!w.proxy || !w.proxy.enabled || !w.proxy.host || !w.proxy.port) continue;
+    if (w.proxy.source === 'tailscale') continue;   // sharing your own exit is the point, not a leak
     const k = `${w.proxy.scheme}://${w.proxy.host}:${w.proxy.port}`;
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push({

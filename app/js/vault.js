@@ -32,6 +32,7 @@ export async function openVault(wsId) {
           : el('button', { class: 'btn btn-sm', text: 'Use this', title: 'Autofill, the offer bar and the top bar switch to this mailbox', onclick: async () => { await PH().vault.setActive(w.id, slot); await S.refresh(); bus.emit('chrome-updated'); openVault(w.id); } })),
       el('div', { class: 'row', style: { marginTop: '8px', flexWrap: 'wrap', gap: '6px' } },
         el('button', { class: 'btn btn-sm', html: icon('copy', 13) + ' Email', onclick: async () => copyText(rec.email) }),
+        el('button', { class: 'btn btn-sm', html: icon('copy', 13) + ' Username', title: 'Just the part before the @ - for sign-up pages that add the domain themselves', onclick: async () => copyText(String(rec.email).split('@')[0]) }),
         el('button', { class: 'btn btn-sm', html: icon('copy', 13) + ' Password', onclick: async () => { const pw = await PH().vault.secret(w.id, secretKey); await copyText(pw || ''); toastMini('Password copied'); } }),
         el('button', { class: 'btn btn-sm btn-ghost', html: icon('key', 13) + ' Show', onclick: async () => { const pw = await PH().vault.secret(w.id, secretKey); alertBox(panel, `Password for ${rec.email}:`, pw || '(none stored)'); } }),
         active ? el('button', { class: 'btn btn-sm btn-ghost', html: icon('gear', 13) + ' Edit', onclick: () => editIdentity(w) }) : null,

@@ -170,7 +170,8 @@ function renderTopbar() {
     onclick: (e) => { e.stopPropagation(); openNetMenu(e.currentTarget, w); }
   },
     el('span', { class: 'dot' }),
-    el('span', { text: isPool ? 'Auto' : (proxied ? 'Proxy' : 'Direct') }),
+    el('span', { text: isPool ? 'Auto' : (proxied && w.proxy.source === 'tailscale' ? 'Tailscale' : (proxied ? 'Proxy' : 'Direct')) }),
+    ...(proxied && w.proxy.source === 'tailscale' && w.proxy.exitName ? [el('span', { class: 'cc', style: { fontWeight: 650 }, text: ' ' + w.proxy.exitName.slice(0, 18) })] : []),
     ...(isPool && w.proxy.country ? [el('span', { class: 'cc', style: { fontWeight: 650 }, text: ' ' + w.proxy.country })] : []));
   // 1.5: dual identity badge (front = mailbox in use) and the mobile marker
   const duo = duoBadge(w);

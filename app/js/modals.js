@@ -535,7 +535,7 @@ export async function wsSettingsModal(wsId, opts = {}) {
   // three routing modes: direct (own IP), auto (free pool exit, managed by
   // Pigeonhole), custom (user-supplied proxy). Legacy configs without a mode
   // field count as custom.
-  let mode = p.mode === 'auto' ? 'auto' : (p.enabled ? 'custom' : 'direct');
+  let mode = p.mode === 'auto' ? 'auto' : (p.enabled && p.source === 'tailscale' ? 'tailscale' : (p.enabled ? 'custom' : 'direct'));
   let scheme = p.scheme === 'http' ? 'http' : 'socks5';
   const hostIn = el('input', { class: 'input mono', placeholder: 'proxy host, e.g. 127.0.0.1 or nl.proxy.io', value: p.host || '' });
   const portIn = el('input', { class: 'input mono', placeholder: '1080', value: p.port || '' });
@@ -613,6 +613,8 @@ export async function wsSettingsModal(wsId, opts = {}) {
       exitChip.lastChild.textContent = (cur.country
         ? `Auto exit · ${cur.country} · ${cur.scheme.toUpperCase()} ${cur.host}:${cur.port} · ${cur.latencyMs || '?'} ms`
         : `Auto exit · ${cur.scheme.toUpperCase()} ${cur.host}:${cur.port} · ${cur.latencyMs || '?'} ms`) + trustTxt;
+    } else if (cur && cur.enabled && cur.source === 'tailscale') {
+      exitChip.lastChild.textContent = `Tailscale exit \u00b7 ${cur.exitName || 'your device'}`;
     } else if (cur && cur.enabled) {
       exitChip.lastChild.textContent = `Routed via ${cur.scheme.toUpperCase()} ${cur.host}:${cur.port}`;
     } else {
@@ -804,6 +806,62 @@ export async function wsSettingsModal(wsId, opts = {}) {
     poolStat,
     el('div', { class: 'hint', style: { marginTop: '6px' }, text: 'Pigeonhole picks a verified community proxy, watches it continuously (latency, reliability and your own page loads feed its score) and swaps it in the background when it dies or a clearly better one shows up - pages never reload mid-swap. Community exits are run by volunteers: HTTPS stays end-to-end encrypted, but the operator sees plain-HTTP traffic and the exit IP.' }));
 
+  // ---- 1.5 Tailscale panel: one of your own exit nodes, PC untouched ----
+  const tsBody = el('div', {});
+  let tsTimer = null;
+  const tsRender = async () => {
+    let st;
+    try { st = await PH().tailscale.status(); } catch (e) { st = { phase: 'error', error: String(e.message || e) }; }
+    const cur = (S.workspaces().find(x => x.id === w.id) || {}).proxy;
+    const routed = !!(cur && cur.enabled && cur.source === 'tailscale');
+    if (!st.installed) {
+      tsBody.replaceChildren(el('div', { class: 'hint', text: st.phase === 'unsupported' ? 'Tailscale exits are Windows-only for now.' : 'Tailscale is not installed on this PC. Install it (free) - Pigeonhole only borrows its program files; your PC does not have to be connected or routed.' }),
+        st.phase === 'unsupported' ? null : el('button', { class: 'btn btn-sm accent', style: { marginTop: '8px' }, text: 'Get Tailscale', onclick: () => PH().tailscale.openExternal('https://tailscale.com/download/windows') }));
+      return;
+    }
+    if (st.phase === 'needs-login' || st.phase === 'nostate' || st.phase === 'stopped') {
+      const out = el('div', { style: { marginTop: '8px' } });
+      tsBody.replaceChildren(
+        el('div', { class: 'hint', text: 'Pigeonhole runs its own private Tailscale device ("pigeonhole-\u2026"), proxy-only: only workspaces you route here use it, your PC\u2019s connection stays as it is, and nothing can connect in to it. Sign it in to your tailnet once.' }),
+        el('button', { class: 'btn btn-sm accent', style: { marginTop: '8px' }, text: 'Sign in Pigeonhole\u2019s Tailscale device', onclick: async (e) => {
+          e.currentTarget.disabled = true; out.textContent = 'Asking Tailscale for a sign-in link\u2026';
+          const r = await PH().tailscale.login();
+          if (r.url) {
+            PH().tailscale.openExternal(r.url);
+            out.replaceChildren(el('div', { class: 'hint', text: 'Opened the sign-in page in your normal browser. Approve the device there (or scan the code with your phone), then come back - this panel updates by itself.' }),
+              r.qr ? el('img', { src: r.qr, width: 128, height: 128, style: { marginTop: '6px', imageRendering: 'pixelated', background: '#fff', borderRadius: '6px' } }) : null,
+              el('div', { class: 'hint mono', style: { marginTop: '4px', userSelect: 'text' }, text: r.url }));
+          } else out.textContent = r.running || r.finished ? 'Signed in.' : (r.error || 'No sign-in link yet - try again.');
+          tsRender();
+        } }), out);
+      return;
+    }
+    if (st.phase !== 'running') { tsBody.replaceChildren(el('div', { class: 'hint', text: `Tailscale is ${st.phase}${st.error ? ' - ' + st.error : '\u2026'}` })); return; }
+    const exits = st.exits || [];
+    const list = exits.length ? exits.map(x => el('div', { class: 'ts-exit' + (x.active && routed ? ' current' : '') },
+      el('span', { class: 'ts-dot ' + (x.online ? 'on' : 'off') }),
+      el('span', { class: 'grow', text: x.name }),
+      el('span', { class: 'hint', style: { margin: 0 }, text: [x.os, x.online ? '' : 'offline'].filter(Boolean).join(' \u00b7 ') }),
+      x.active && routed ? el('span', { class: 'pill success', text: 'In use' }) : el('button', {
+        class: 'btn btn-sm', text: 'Use', disabled: !x.online, onclick: async (e) => {
+          e.currentTarget.disabled = true;
+          try {
+            await PH().tailscale.use(w.id, x.ip, x.name);
+            await S.refresh(); bus.emit('chrome-updated'); renderExit();
+            toast({ title: `Workspace ${w.num} now exits through ${x.name}`, sub: 'Through Pigeonhole\u2019s private Tailscale device - your PC\u2019s own route is unchanged.' + (exits.length > 1 ? ' Other Tailscale workspaces share this exit.' : ''), type: 'success', ic: 'check', timeout: 6000 });
+          } catch (err) { toast({ title: 'Could not use that exit', sub: String(err.message || err).slice(0, 160), ic: 'warn', timeout: 8000 }); }
+          tsRender();
+        }
+      }))) : [el('div', { class: 'hint', text: 'Signed in, but no device in your tailnet offers itself as an exit node yet. On the phone or server: Tailscale -> "Run as exit node", then approve it in the Tailscale admin console (Machines -> ... -> Edit route settings).' })];
+    tsBody.replaceChildren(
+      el('div', { class: 'hint', style: { marginBottom: '6px' }, text: `Signed in as ${st.self ? st.self.name : 'Pigeonhole'}${st.tailnet ? ' on ' + st.tailnet : ''}. Pick an exit node:` }),
+      ...list,
+      el('div', { class: 'hint', style: { marginTop: '6px' }, text: 'One exit at a time is shared by all Tailscale-routed workspaces. Exits on a phone use its mobile data.' }),
+      el('button', { class: 'btn btn-sm btn-ghost', style: { marginTop: '6px' }, text: 'Sign Pigeonhole\u2019s device out', onclick: async () => { await PH().tailscale.logout(); tsRender(); } }));
+  };
+  const tsPanel = el('div', { style: { display: mode === 'tailscale' ? '' : 'none', marginTop: '10px' } }, tsBody);
+  const tsWatch = () => { clearInterval(tsTimer); if (mode === 'tailscale') { tsRender(); tsTimer = setInterval(() => { if (!document.body.contains(tsPanel)) { clearInterval(tsTimer); return; } tsRender(); }, 4000); } };
+
   // ---- custom panel (the classic fields) ----
   const schemeSeg = el('div', { class: 'seg span2' }, [['socks5', 'SOCKS5'], ['http', 'HTTP']].map(([k, l]) =>
     el('button', {
@@ -813,7 +871,7 @@ export async function wsSettingsModal(wsId, opts = {}) {
   const proxyFields = el('div', { class: 'proxy-grid', style: { display: mode === 'custom' ? '' : 'none' } }, schemeSeg, hostIn, portIn, userIn, passIn, bypassIn);
 
   // ---- mode segment ----
-  const modeSeg = el('div', { class: 'seg', style: { marginBottom: '12px' } }, [['direct', 'Direct'], ['auto', 'Auto (free pool)'], ['custom', 'Custom']].map(([k, l]) =>
+  const modeSeg = el('div', { class: 'seg', style: { marginBottom: '12px' } }, [['direct', 'Direct'], ['auto', 'Auto (free pool)'], ['tailscale', 'Tailscale exit'], ['custom', 'Custom']].map(([k, l]) =>
     el('button', {
       id: 'mode-' + k, class: mode === k ? 'on accent' : '', text: l,
       onclick: async () => {
@@ -822,6 +880,8 @@ export async function wsSettingsModal(wsId, opts = {}) {
         [...modeSeg.children].forEach(b => { b.classList.toggle('on', b.id === 'mode-' + k); b.classList.toggle('accent', b.classList.contains('on')); });
         proxyFields.style.display = mode === 'custom' ? '' : 'none';
         autoPanel.style.display = mode === 'auto' ? '' : 'none';
+        tsPanel.style.display = mode === 'tailscale' ? '' : 'none';
+        tsWatch();
         refreshDupWarn();
         if (k === 'auto') { await goAuto(); }
         if (k === 'direct') {
@@ -837,6 +897,7 @@ export async function wsSettingsModal(wsId, opts = {}) {
     el('div', { style: { fontSize: '11px', color: 'var(--text-faint)', marginBottom: '10px' }, text: 'Direct keeps your own IP. Auto exits through a free community proxy that Pigeonhole picks, verifies and heals. Custom routes through your own proxy.' }),
     modeSeg,
     autoPanel,
+    tsPanel,
     proxyFields,
     el('div', { class: 'row', style: { marginTop: '10px', flexWrap: 'wrap', gap: '8px', alignItems: 'center' } },
       testIpBtn,
@@ -845,6 +906,7 @@ export async function wsSettingsModal(wsId, opts = {}) {
     dupWarn,
     el('div', { class: 'hint', style: { marginTop: '8px' }, text: 'Applies immediately and reloads the open tab. Custom proxies: SOCKS5 or HTTP, credentials stored encrypted like the vault; bypass list follows Chromium rules (leave empty for just <local>).' }));
   if (mode === 'auto') { renderExit(); }
+  tsWatch();
   renderPoolStat();
   loadRegions();
   refreshDupWarn();

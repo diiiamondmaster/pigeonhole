@@ -69,6 +69,13 @@ contextBridge.exposeInMainWorld('pigeonhole', {
   permissions: {
     decide: (id, allow, always) => invoke('ph:permission-decide', id, allow, always)
   },
+  tailscale: {
+    status: () => invoke('ph:ts-status'),
+    login: () => invoke('ph:ts-login'),
+    logout: () => invoke('ph:ts-logout'),
+    use: (wsId, ip, name) => invoke('ph:ts-use', wsId, ip, name),
+    openExternal: (url) => invoke('ph:open-external', url)
+  },
   pool: {
     status: () => invoke('ph:pool-status'),
     refresh: () => invoke('ph:pool-refresh'),

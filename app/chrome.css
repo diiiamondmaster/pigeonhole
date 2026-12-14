@@ -1226,3 +1226,14 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 /* 1.5 mobile mode: phone-width frame, centred */
 .ws-view.mobile { background: var(--surface-0, #0d0f12); }
 .ws-view.mobile webview { width: 412px; max-width: 100%; margin: 0 auto; box-shadow: 0 0 0 1px var(--border-strong), 0 10px 40px rgba(0,0,0,.45); }
+/* 1.5 wizard copy box */
+.wz-copy { border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 8px; margin-bottom: 10px; display: grid; gap: 4px; }
+.wz-copy-row { display: grid; grid-template-columns: 78px 1fr auto; gap: 8px; align-items: center; font-size: 12px; }
+.wz-copy-label { color: var(--text-faint); font-size: 11px; }
+.wz-copy-val { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wz-copy .btn-sm { padding: 2px 7px; }
+/* 1.5 Tailscale exits */
+.ts-exit { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius); margin-top: 4px; font-size: 12.5px; }
+.ts-exit.current { border-color: var(--accent-line); background: var(--accent-dim); }
+.ts-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-faint); flex: none; }
+.ts-dot.on { background: var(--success); }

@@ -463,8 +463,21 @@ function stepCreate(s) {
       'Solve the CAPTCHA and submit', `Human check: ${prov?.humanCheck || 'unknown'}. Pigeonhole never touches CAPTCHAs.`),
   ];
 
+  // 1.5: everything the form needs, one click to copy - for forms autofill
+  // cannot reach (protected widgets, iframes) or when you prefer to paste
+  const email = emailPreview(s);
+  const copyRow = (label, value, mono = true, secret = false) => el('div', { class: 'wz-copy-row' },
+    el('span', { class: 'wz-copy-label', text: label }),
+    el('span', { class: 'wz-copy-val' + (mono ? ' mono' : ''), text: secret ? '\u2022'.repeat(12) : value }),
+    el('button', { class: 'btn btn-sm', html: icon('copy', 12), title: 'Copy ' + label.toLowerCase(), onclick: async () => { await copyText(secret ? await currentPassword(s) : value, label + ' copied'); } }));
+  const copyBox = el('div', { class: 'wz-copy' },
+    copyRow('Username', email.split('@')[0] || ''),
+    copyRow('Full address', email),
+    copyRow('Password', '', true, true),
+    s.draft.extras ? copyRow('Name', `${s.draft.extras.first} ${s.draft.extras.last}`, false) : null);
   return el('div', {},
     el('div', { class: 'hint', style: { marginBottom: '10px' }, text: 'Pigeonhole watches this tab and fills every field it can as the form appears; the CAPTCHA and the final click are yours.' }),
+    copyBox,
     el('ul', { class: 'checklist' }, items),
     el('div', { class: 'row', style: { marginTop: '12px', flexWrap: 'wrap', gap: '8px' } },
       el('button', { class: 'btn btn-sm', html: icon('wand', 13) + ' Fill again', onclick: () => runFill(s, true) }),
@@ -681,6 +694,9 @@ export function openLinkedWizard(wsId, providerId = 'proton') {
   s.draft.domain = prov?.domains?.[0] || '';
   s.draft.mode = 'custom';
   s.draft.customLocal = s.draft.linkedAuto = linkedLocalFor(S.ws(wsId), prov);
+  // same person, second mailbox: keep the primary's name for the forms
+  const pn = String(((S.ws(wsId) || {}).identity || {}).displayName || '').trim();
+  if (pn && s.draft.extras) { const [f, ...l] = pn.split(/\s+/); s.draft.extras.first = f; s.draft.extras.last = l.join(' ') || s.draft.extras.last; s.draft.displayName = pn; }
   s.step = 'provider';
   renderPanel();
 }

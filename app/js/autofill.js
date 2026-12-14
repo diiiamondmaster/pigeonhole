@@ -340,7 +340,16 @@ export function siteFillScript(v) {
     const { slots, protectedBoxes } = scanFields();
     const filled = [], missed = [], notes = [];
     const idEl = slots.email || slots.username;
-    if (idEl) { if (fillIfEmpty(idEl, v.email)) filled.push(slots.email ? 'email' : 'username'); else filled.push(slots.email ? 'email (kept)' : 'username (kept)'); }
+    // 1.5: a username box that already carries the domain (Proton shows
+    // "@proton.me" right next to it, the provider's own pages generally do)
+    // gets only the part before the @ - the full address there came out as
+    // "fox@proton.me@proton.me", which the provider refuses
+    const dom = String(v.email || '').split('@')[1] || '';
+    const localOnly = !!(idEl && dom && !slots.email && (
+      aroundText(idEl).includes('@' + dom.toLowerCase()) ||
+      location.hostname.toLowerCase().endsWith(dom.toLowerCase().split('.').slice(-2).join('.'))));
+    const idVal = localOnly ? String(v.email).split('@')[0] : v.email;
+    if (idEl) { if (fillIfEmpty(idEl, idVal)) filled.push(slots.email ? 'email' : 'username'); else filled.push(slots.email ? 'email (kept)' : 'username (kept)'); }
     else { missed.push('email'); if (protectedBoxes.length) notes.push('username box is a protected widget - type it by hand'); }
     const pws2 = (() => { const seenEl = new Set(); return [...slots.passNew, ...slots.passCur.map(el => ({ el, confirm: false }))]
       .filter(p => { if (seenEl.has(p.el)) return false; seenEl.add(p.el); return true; }) })();
