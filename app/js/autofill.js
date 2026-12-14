@@ -365,13 +365,24 @@ export function siteFillScript(v) {
 // ------------------------------------------------------------------
 // run helpers (execute inside a webview, never throw to the caller)
 // ------------------------------------------------------------------
+// sign-in / sign-up hosts whose risk engines score HOW text arrived
+export const STRICT_HOSTS = /(^|\.)(signin\.aws|signin\.aws\.amazon\.com|signup\.aws\.amazon\.com|profile\.aws\.amazon\.com|accounts\.google\.com|login\.live\.com|signup\.live\.com|login\.microsoftonline\.com|appleid\.apple\.com|account\.proton\.me|www\.amazon\.[a-z.]+)$/i;
+
 export async function runIn(wv, script) {
   if (!wv) return null;
   try {
     // isolated world via the main process (see ph:guest-exec); the plain
     // webview path is only a fallback for an older preload
     const g = window.pigeonhole && window.pigeonhole.guest;
-    if (g && typeof wv.getWebContentsId === 'function') return await g.exec(wv.getWebContentsId(), 'window.__phHuman = 1;' + script);
+    if (g && typeof wv.getWebContentsId === 'function') {
+      // trusted keystrokes only where risk engines demand them; everywhere
+      // else the fill is instant (beta.2 typed on every site - slow, and
+      // broke multi-step logins such as Atomic Mail)
+      let host = '';
+      try { host = new URL(wv.getURL()).hostname; } catch { }
+      const human = STRICT_HOSTS.test(host) ? 1 : 0;
+      return await g.exec(wv.getWebContentsId(), 'window.__phHuman = ' + human + ';' + script);
+    }
     return await wv.executeJavaScript(script, false);
   } catch { return null; }
 }
