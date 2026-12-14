@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld('pigeonhole', {
     setProxyMode: (wsId, mode, region) => invoke('ph:ws-proxy-mode', wsId, mode, region),
     setUserAgent: (wsId, ua) => invoke('ph:ws-set-useragent', wsId, ua),
     setMobile: (wsId, on) => invoke('ph:ws-set-mobile', wsId, on),
+    fingerprint: (wsId, patch) => invoke('ph:ws-fp', wsId, patch || {}),
     testProxy: (wsId, url) => invoke('ph:ws-test-proxy', wsId, url),
     clearData: (wsId) => invoke('ph:ws-clear-data', wsId),
     setGroup: (wsId, group) => invoke('ph:ws-set-group', wsId, group)

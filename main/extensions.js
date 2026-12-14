@@ -26,6 +26,8 @@ const { store } = require('./store');
 // ---- injected content scripts (packed with the app, read once at boot) ----
 const INJECT_DIR = path.join(__dirname, '..', 'app', 'inject');
 let VSC_SRC = '', ADS_SRC = '', GCN_SRC = '';
+const adsCss = new Map();        // wc.id -> insertCSS key of the current cosmetic sheet
+const adsCssHooked = new Set();
 function loadInjectSources() {
   try { VSC_SRC = fs.readFileSync(path.join(INJECT_DIR, 'videospeed.js'), 'utf8'); } catch (e) { console.error('[ext] videospeed.js missing', e.message); }
   try { ADS_SRC = fs.readFileSync(path.join(INJECT_DIR, 'adshield.js'), 'utf8'); } catch (e) { console.error('[ext] adshield.js missing', e.message); }
@@ -326,7 +328,15 @@ async function injectForGuest(wc) {
   }
   if (ADS_SRC) {
     const css = adshieldCssFor(origin);
-    try { await wc.executeJavaScriptInIsolatedWorld(PH_WORLD, [{ code: '(' + ADS_SRC + ')(' + JSON.stringify(css) + ');void 0' }]); } catch { }
+    // 1.5: cosmetic rules go in through insertCSS - a stylesheet the page
+    // cannot see. The old <style id="ph-adshield"> element was readable by
+    // every page script: a marker that said "this is Pigeonhole".
+    try {
+      const prevKey = adsCss.get(wc.id);
+      if (prevKey) { adsCss.delete(wc.id); try { await wc.removeInsertedCSS(prevKey); } catch { } }
+      if (css) adsCss.set(wc.id, await wc.insertCSS(css));
+      if (!adsCssHooked.has(wc.id)) { adsCssHooked.add(wc.id); wc.on('did-start-navigation', (d) => { if (d && d.isMainFrame && !d.isSameDocument) adsCss.delete(wc.id); }); wc.once('destroyed', () => { adsCss.delete(wc.id); adsCssHooked.delete(wc.id); }); }
+    } catch { }
   }
   // Google consent wall: one pass at dom-ready, no state, no toggle needed
   // beyond the extension switch

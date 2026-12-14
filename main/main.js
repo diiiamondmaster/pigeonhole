@@ -47,7 +47,14 @@ const permissions = require('./permissions');
 trust.setResolver((wsId) => {
   const w = (wsId && store.getWorkspace(wsId)) || {};
   const p = w.proxy && w.proxy.enabled ? w.proxy : null;
-  return { userAgent: w.userAgent || '', timezone: (p && p.timezone) || w.timezone || '', mobile: !!w.mobile };
+  // 1.5 device profile (created + saved the first time a workspace needs it)
+  let fp = null;
+  if (wsId && store.getWorkspace(wsId)) {
+    const had = !!w.fp;
+    fp = require('./fingerprint').cfgFor(w, { globalOn: store.state.settings.fpProtect !== false, mobile: !!w.mobile, denied: store.state.settings.permissionsDenied || {} });
+    if (!had) store.save();
+  }
+  return { userAgent: w.userAgent || '', timezone: (p && p.timezone) || w.timezone || '', mobile: !!w.mobile, fp };
 });
 const IS_DEV = !!process.env.PH_DEV || !!process.argv.includes('--dev');
 // test hatch (E2E only): software rendering without the GPU process - two

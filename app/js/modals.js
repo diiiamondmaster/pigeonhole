@@ -943,6 +943,31 @@ export async function wsSettingsModal(wsId, opts = {}) {
     try { Tabs.reload(w.id); } catch { }
     toast({ title: mobBox.checked ? `Workspace ${w.num} now presents as a phone` : `Workspace ${w.num} is back to desktop`, sub: mobBox.checked ? 'Android Chrome identity, mobile client hints, phone-sized touch screen. The open tab reloaded.' : 'The open tab reloaded with the desktop identity.', type: 'success', ic: 'check', timeout: 5000 });
   });
+  // 1.5 device profile
+  const fpBox = el('input', { type: 'checkbox' });
+  fpBox.checked = !(w.fp && w.fp.on === false);
+  const fpOffList = el('div', { style: { marginTop: '6px' } });
+  const curHost = (() => { try { const u = Tabs.currentTab(w.id)?.url || ''; return /^https?:/i.test(u) ? new URL(u).hostname.replace(/^www\./, '') : ''; } catch { return ''; } })();
+  const renderFpOff = (off) => {
+    fpOffList.replaceChildren(
+      ...(off || []).map(h => el('span', { class: 'pill', style: { marginRight: '6px', display: 'inline-flex', gap: '4px', alignItems: 'center' } }, el('span', { text: 'off on ' + h }),
+        el('button', { class: 'icon-btn sm', html: icon('close', 11), title: 'Protect this site again', onclick: async () => { const r = await PH().workspaces.fingerprint(w.id, { removeOff: h }); renderFpOff(r.off); try { Tabs.reload(w.id); } catch { } } }))),
+      curHost && !(off || []).includes(curHost) ? el('button', { class: 'btn btn-sm btn-ghost', text: `Turn off for ${curHost}`, title: 'If this site misbehaves with the device profile, show it the real values instead', onclick: async () => { const r = await PH().workspaces.fingerprint(w.id, { addOff: curHost }); renderFpOff(r.off); try { Tabs.reload(w.id); } catch { } } }) : null);
+  };
+  renderFpOff(w.fp && w.fp.off);
+  fpBox.addEventListener('change', async () => {
+    await PH().workspaces.fingerprint(w.id, { on: fpBox.checked });
+    try { Tabs.reload(w.id); } catch { }
+    toast({ title: fpBox.checked ? 'Device profile on' : 'Device profile off', sub: fpBox.checked ? 'Sites see this workspace as its own computer again.' : 'Sites see the real canvas, graphics and audio values of this PC - the same in every workspace.', ic: 'check', timeout: 5000 });
+  });
+  const fpNew = el('button', { class: 'btn btn-sm btn-ghost', text: 'New device profile', title: 'Sites will see a different computer from now on - remembered-device sign-ins may ask you to verify again',
+    onclick: async () => { await PH().workspaces.fingerprint(w.id, { regenerate: true }); try { Tabs.reload(w.id); } catch { } toast({ title: 'New device profile', sub: 'Sites now see a different computer in this workspace. Expect "new device" checks on sign-ins.', ic: 'check', timeout: 6000 }); } });
+  const fpSection = section('Device profile (fingerprint protection)',
+    el('label', { class: 'row', style: { gap: '8px', alignItems: 'center', cursor: 'pointer', fontSize: '12.5px', fontWeight: 550 } }, fpBox, el('span', { text: 'Give this workspace its own device fingerprint' })),
+    el('div', { style: { fontSize: '11px', color: 'var(--text-faint)', marginTop: '6px' }, text: 'Sites can recognise a computer from how it draws graphics, plays audio and what its graphics card reports - the same in every workspace, so they could tell your workspaces apart from each other only by cookies and IP. With this on, each workspace looks like its own ordinary computer, and the SAME one on every visit (changing on every visit would look like a bot). Nothing visible changes.' }),
+    fpOffList,
+    el('div', { class: 'row', style: { marginTop: '8px', gap: '8px' } }, fpNew));
+
   const mobileSection = section('Device',
     el('label', { class: 'row', style: { gap: '8px', alignItems: 'center', cursor: 'pointer', fontSize: '12.5px', fontWeight: 550 } }, mobBox, el('span', { text: 'Mobile mode - present this workspace as a phone' })),
     el('div', { style: { fontSize: '11px', color: 'var(--text-faint)', marginTop: '6px' }, text: 'The opposite of Chrome\u2019s \u201cDesktop site\u201d switch: sites see Android Chrome (user agent, client hints, touch, a phone-sized screen). Some sites are simply easier from a phone - sign-ups included. Applies immediately; the open tab reloads.' }));
@@ -995,6 +1020,7 @@ export async function wsSettingsModal(wsId, opts = {}) {
         `Shown in the sidebar tooltip and the top bar. Default: “Workspace ${w.num}”${w.identity ? ` - currently named after ${w.identity.email}` : ''}.`),
       section('Tile colour', colorDots),
       netSection,
+      fpSection,
       mobileSection,
       uaSection,
       backupsSection,

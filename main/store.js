@@ -43,7 +43,8 @@ const DEFAULT_SETTINGS = {
   wsAnim: true,                  // fading switch trail on workspace tiles
   poolAutoNewWorkspaces: true,  // free pool: route new workspaces automatically
   poolBlockCountries: 'RU,BY,HK,CN,MO,KP,IR,SY,CU',
-  poolTestSites: [],          // extra sites the pool tests exits against (max 4)   // pool exits never come from these (ISO codes)
+  poolTestSites: [],
+  fpProtect: true,           // 1.5: per-workspace device profiles (fingerprint protection)          // extra sites the pool tests exits against (max 4)   // pool exits never come from these (ISO codes)
   vaultEncrypted: false,
   downloadsDir: ''
 };
@@ -575,6 +576,7 @@ class Store {
         proxy: this.sanitizeProxy(w.proxy),
         userAgent: typeof w.userAgent === 'string' ? w.userAgent : '',
         mobile: !!w.mobile,
+        fp: w.fp ? { on: w.fp.on !== false, off: Array.isArray(w.fp.off) ? [...w.fp.off] : [], createdAt: w.fp.createdAt || 0 } : { on: true, off: [], createdAt: 0 },
         group: w.group || null,
         updatedAt: w.updatedAt || w.createdAt || 0,
         createdAt: w.createdAt

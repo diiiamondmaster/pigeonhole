@@ -166,6 +166,11 @@ async function injectForGuest(wc) {
     try { blind = !!(await wc.executeJavaScriptInIsolatedWorld(require('./trust').PH_WORLD, [{ code: PROBE_JS }], true)); }
     catch { blind = false; }   // can't ask -> assume healthy (no aliases)
   }
+  // 1.5: only CJK-blind systems get the kit. It used to be injected into
+  // every page on every system, so document.fonts listed "Noto Sans SC/KR"
+  // faces on sites that never asked for them - the same tell for every
+  // Pigeonhole user. A system with its own CJK fonts needs no fallback.
+  if (!blind) return;
   try { await wc.insertCSS(cssFor(blind)); } catch { }
 }
 

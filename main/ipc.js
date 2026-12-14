@@ -528,6 +528,25 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     return r;
   });
 
+  // 1.5 device profile (fingerprint protection) per workspace
+  ipcMain.handle('ph:ws-fp', (_e, wsId, patch) => {
+    if (!WS_ID.test(wsId || '')) throw bad('bad id');
+    const ws = store.getWorkspace(wsId);
+    if (!ws) throw bad('no such workspace');
+    const fpm = require('./fingerprint');
+    fpm.cfgFor(ws);   // make sure a profile exists
+    const p = patch && typeof patch === 'object' ? patch : {};
+    if (p.on != null) ws.fp.on = !!p.on;
+    const hostOk = (h) => /^[a-z0-9.-]{1,253}$/.test(h);
+    if (typeof p.addOff === 'string') { const h = p.addOff.toLowerCase().replace(/^www\./, ''); if (hostOk(h) && !ws.fp.off.includes(h)) ws.fp.off.push(h); }
+    if (typeof p.removeOff === 'string') ws.fp.off = ws.fp.off.filter(h => h !== p.removeOff);
+    if (p.regenerate) { const keepOff = ws.fp.off, keepOn = ws.fp.on; ws.fp = { ...fpm.newProfile(), off: keepOff, on: keepOn }; }
+    store.save();
+    try { require('./trust').refreshWorkspace(wsId); } catch { }
+    send('state-changed', { reason: 'ws-fp', wsId });
+    return { on: ws.fp.on !== false, off: [...ws.fp.off], createdAt: ws.fp.createdAt };
+  });
+
   // 1.5 mobile mode: the workspace presents itself as Android Chrome
   ipcMain.handle('ph:ws-set-mobile', (_e, wsId, on) => {
     if (!WS_ID.test(wsId || '')) throw bad('bad id');

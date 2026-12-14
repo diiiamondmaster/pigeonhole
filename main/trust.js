@@ -136,22 +136,55 @@ function mobileMetadata() {
 function overrideFor(wsId) {
   const ws = resolveWs(wsId) || {};
   const custom = typeof ws.userAgent === 'string' && ws.userAgent.trim();
-  if (custom) return { ua: { userAgent: custom }, tz: ws.timezone || '', mobile: false };
-  if (ws.mobile) return { ua: { userAgent: MOBILE_UA, platform: 'Linux armv81', userAgentMetadata: mobileMetadata() }, tz: ws.timezone || '', mobile: true };
+  if (custom) return { ua: { userAgent: custom }, tz: ws.timezone || '', mobile: false, fp: ws.fp };
+  if (ws.mobile) return { ua: { userAgent: MOBILE_UA, platform: 'Linux armv81', userAgentMetadata: mobileMetadata() }, tz: ws.timezone || '', mobile: true, fp: ws.fp };
   return {
     ua: { userAgent: CHROME_UA, platform: NAV_PLATFORM, userAgentMetadata: metadataFrom(baseMeta) },
-    tz: ws.timezone || '', mobile: false
+    tz: ws.timezone || '', mobile: false, fp: ws.fp
   };
 }
 
+// One page script per target, registered once and replaced (never stacked)
+// when it changes. Earlier builds re-added the chrome shim on EVERY
+// navigation - the scripts piled up and all ran on every new page, a slow
+// long-session drag.
+const scriptIds = new WeakMap();   // send -> Map(sessionKey -> {id, source})
+// Chromium 156 only runs new-document scripts for a session that has the
+// Page domain enabled (beta.1-8 registered them without it: the chrome shim
+// only ever reached the first page of a tab). Page.enable is invisible to
+// page scripts - unlike Runtime.enable, which this module still never sends.
+async function setPageScript(send, sessionId, source) {
+  let m = scriptIds.get(send);
+  if (!m) { m = new Map(); scriptIds.set(send, m); }
+  const k = sessionId || 'root';
+  // serialize per session: two quick applyTo calls used to register twice
+  const prevJob = m.get(k + ':job') || Promise.resolve();
+  const job = prevJob.then(async () => {
+    const prev = m.get(k);
+    if (prev && prev.source === source) return;
+    if (!prev) { try { await send('Page.enable', {}, sessionId); } catch { } }
+    if (prev && prev.id) { try { await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: prev.id }, sessionId); } catch { } }
+    const r = await send('Page.addScriptToEvaluateOnNewDocument', { source, runImmediately: true }, sessionId);
+    m.set(k, { id: r && r.identifier, source });
+  });
+  m.set(k + ':job', job.catch(() => { }));
+  return job;
+}
+
+function tlog(m) { try { require('fs').appendFileSync(require('path').join(app.getPath('userData'), 'pigeonhole-main-errors.log'), `[${new Date().toISOString()}] trust: ${m}\n`); } catch { } }
 async function applyTo(send, sessionId, kind, wsId) {
+  try { return await applyToInner(send, sessionId, kind, wsId); } catch (e) { tlog('applyTo ' + kind + ' ' + (e && e.stack)); }
+}
+async function applyToInner(send, sessionId, kind, wsId) {
   const o = overrideFor(wsId);
+  const fpm = require('./fingerprint');
   const tries = [];
   if (kind === 'worker' || kind === 'shared_worker' || kind === 'service_worker') {
     tries.push(send('Network.setUserAgentOverride', o.ua, sessionId));
+    // before the worker's own code runs (it is paused until we resume it)
   } else {
     tries.push(send('Emulation.setUserAgentOverride', o.ua, sessionId));
-    tries.push(send('Page.addScriptToEvaluateOnNewDocument', { source: CHROME_SHIM, runImmediately: true }, sessionId));
+    tries.push(setPageScript(send, sessionId, fpm.pageScript(o.fp || { seed: 1, hw: 8, mem: 8, gpu: 0, on: false, off: [] })));
     tries.push(send('Emulation.setTimezoneOverride', { timezoneId: o.tz || '' }, sessionId));
     if (o.mobile) {
       if (!sessionId) tries.push(send('Emulation.setDeviceMetricsOverride', MOBILE_METRICS, sessionId));   // top page only - an iframe keeps its own box
@@ -164,7 +197,7 @@ async function applyTo(send, sessionId, kind, wsId) {
     }
     tries.push(send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, sessionId));
   }
-  await Promise.allSettled(tries);
+  const res = await Promise.allSettled(tries);
 }
 
 // Attach to one guest webContents. Must run at web-contents-created, before
