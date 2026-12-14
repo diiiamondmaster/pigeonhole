@@ -73,7 +73,8 @@ contextBridge.exposeInMainWorld('pigeonhole', {
   },
   tailscale: {
     status: () => invoke('ph:ts-status'),
-    login: () => invoke('ph:ts-login'),
+    login: (fresh) => invoke('ph:ts-login', !!fresh),
+    connect: () => invoke('ph:ts-connect'),
     logout: () => invoke('ph:ts-logout'),
     use: (wsId, ip, name) => invoke('ph:ts-use', wsId, ip, name),
     openExternal: (url) => invoke('ph:open-external', url)

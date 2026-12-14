@@ -340,7 +340,8 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
   // 1.5 Tailscale exits: Pigeonhole's private proxy-only node
   const ts = require('./tailscale');
   ipcMain.handle('ph:ts-status', () => ts.status());
-  ipcMain.handle('ph:ts-login', () => ts.login());
+  ipcMain.handle('ph:ts-login', (_e, fresh) => ts.login({ fresh: !!fresh }));
+  ipcMain.handle('ph:ts-connect', () => ts.connect());
   ipcMain.handle('ph:ts-logout', () => ts.logout());
   ipcMain.handle('ph:ts-use', async (_e, wsId, ip, name) => {
     if (!WS_ID.test(wsId || '')) throw bad('bad id');
@@ -354,7 +355,7 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     send('state-changed', { reason: 'ws-proxy', wsId });
     return saved;
   });
-  ipcMain.handle('ph:open-external', (_e, url) => { if (/^https:\/\/login\.tailscale\.com\//.test(String(url || '')) || /^https:\/\/tailscale\.com\//.test(String(url || ''))) shell.openExternal(String(url)); return true; });
+  ipcMain.handle('ph:open-external', (_e, url) => { if (/^https:\/\/login\.tailscale\.com\//.test(String(url || '')) || /^https:\/\/login\.tailscale\.com\/admin\//.test(String(url || '')) || /^https:\/\/tailscale\.com\//.test(String(url || ''))) shell.openExternal(String(url)); return true; });
 
   // 1.5 exit browser / per-site finder / per-workspace filter + lock
   ipcMain.handle('ph:pool-list', () => pool.list({ limit: 120 }));

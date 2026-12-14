@@ -20,6 +20,8 @@ let daemon = null;          // ChildProcess
 let starting = null;        // Promise while tailscaled boots
 let lastAuth = null;        // { url, qr, at }
 let upProc = null;
+let daemonLog = [];
+let lastUpError = '';
 
 const PIPE = '\\\\.\\pipe\\pigeonhole-tailscale';
 const stateDir = () => path.join(app.getPath('userData'), 'tailscale');
@@ -82,7 +84,10 @@ async function ensureDaemon() {
       '--windows-mode=dev', '--tun=userspace-networking',
       '--socks5-server=127.0.0.1:' + c.port, '--statedir=' + stateDir(),
       '--socket=' + PIPE, '--port=0'
-    ], { windowsHide: true, stdio: 'ignore', detached: false });
+    ], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'], detached: false });
+    // keep the daemon's last lines for the panel's diagnostics
+    daemonLog = [];
+    daemon.stderr.on('data', (d) => { for (const l of String(d).split(/\r?\n/)) if (l.trim()) { daemonLog.push(l.slice(0, 300)); if (daemonLog.length > 40) daemonLog.shift(); } });
     daemon.on('exit', () => { daemon = null; send('tailscale-status', { phase: 'stopped' }); });
     for (let i = 0; i < 40; i++) {
       if (await portOpen(c.port)) break;
@@ -102,16 +107,24 @@ function stop() {
 const hostName = () => ('pigeonhole-' + os.hostname()).toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 60);
 
 // Start the login: returns the login link + QR as soon as tailscale prints them.
-async function login() {
+async function login({ fresh = false } = {}) {
   await ensureDaemon();
   const dir = binDir();
+  // 1.5.0-beta.11: a sign-in already in progress keeps its link. Every click
+  // used to restart it with --reset, which invalidated the link the user was
+  // approving in the browser at that very moment.
+  if (!fresh && upProc && upProc.exitCode == null && lastAuth && Date.now() - lastAuth.at < 9 * 60 * 1000) {
+    return { ok: true, needsLogin: true, url: lastAuth.url, qr: lastAuth.qr, reused: true };
+  }
   try { if (upProc) upProc.kill(); } catch { }
   return new Promise((resolve) => {
     let buf = '';
     let settled = false;
     const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+    let errBuf = '';
     upProc = spawn(path.join(dir, 'tailscale.exe'), ['--socket=' + PIPE, 'up', '--json', '--hostname=' + hostName(),
-      '--shields-up', '--accept-dns=false', '--accept-routes=false', '--reset'], { windowsHide: true });
+      '--shields-up', '--accept-dns=false', '--accept-routes=false', ...(fresh || !lastAuth ? ['--reset'] : [])], { windowsHide: true });
+    upProc.stderr.on('data', (d) => { errBuf = (errBuf + String(d)).slice(-600); });
     upProc.stdout.on('data', (d) => {
       buf += String(d);
       const m = /\{[\s\S]*?\n\}/.exec(buf);
@@ -124,14 +137,21 @@ async function login() {
         } catch { }
       }
     });
-    upProc.on('exit', () => { upProc = null; send('tailscale-status', { phase: 'changed' }); done({ ok: true, finished: true }); });
-    setTimeout(() => done({ ok: false, error: 'Tailscale did not answer in time' }), 30000);
+    upProc.on('exit', (code) => {
+      upProc = null; send('tailscale-status', { phase: 'changed' });
+      if (code) lastUpError = errBuf.trim().split('\n').pop() || ('tailscale up exited with ' + code);
+      done(code ? { ok: false, error: lastUpError } : { ok: true, finished: true });
+    });
+    // no link and no answer: usually the device is already signed in and
+    // waiting for something else (admin approval) - status() says what
+    setTimeout(() => done({ ok: true, waiting: true }), 15000);
   });
 }
 
 async function logout() {
+  try { if (upProc) upProc.kill(); } catch { }
   await cli(['logout'], { timeout: 15000 });
-  lastAuth = null;
+  lastAuth = null; lastUpError = '';
   return status();
 }
 
@@ -150,8 +170,15 @@ async function status() {
     id: p.ID, name: (p.HostName || p.DNSName || '').replace(/\.$/, ''), dns: (p.DNSName || '').replace(/\.$/, ''),
     os: p.OS || '', online: !!p.Online, ip: (p.TailscaleIPs || [])[0] || '', active: !!p.ExitNode
   })).sort((a, b) => (b.online - a.online) || a.name.localeCompare(b.name));
+  const bs = String(j.BackendState || '');
+  const phase = bs === 'Running' ? 'running' : bs === 'NeedsLogin' ? 'needs-login' : bs === 'NeedsMachineAuth' ? 'needs-approval'
+    : bs === 'Stopped' ? 'stopped' : bs === 'NoState' ? 'needs-login' : 'starting';
   return {
-    installed: true, phase: j.BackendState === 'Running' ? 'running' : (j.BackendState === 'NeedsLogin' ? 'needs-login' : String(j.BackendState || 'starting').toLowerCase()),
+    installed: true, phase, backendState: bs,
+    health: (Array.isArray(j.Health) ? j.Health : []).map(h => String(h).slice(0, 200)).slice(0, 6),
+    signingIn: !!(upProc && upProc.exitCode == null && lastAuth),
+    lastError: lastUpError || '',
+    log: daemonLog.slice(-6),
     self: j.Self ? { name: (j.Self.HostName || '').replace(/\.$/, ''), ip: (j.Self.TailscaleIPs || [])[0] || '' } : null,
     tailnet: (j.CurrentTailnet && j.CurrentTailnet.Name) || '',
     auth: j.BackendState === 'NeedsLogin' && lastAuth ? lastAuth : null,
@@ -194,4 +221,11 @@ async function init(storeRef, sendRef) {
   }
 }
 
-module.exports = { init, status, login, logout, useExit, stop, binDir };
+async function connect() {
+  await ensureDaemon();
+  const r = await cli(['up', '--hostname=' + hostName(), '--shields-up', '--accept-dns=false', '--accept-routes=false', '--timeout=20s'], { timeout: 30000 });
+  if (!r.ok) lastUpError = (r.err || '').trim().split('\n').pop() || '';
+  return status();
+}
+
+module.exports = { init, status, login, logout, connect, useExit, stop, binDir };

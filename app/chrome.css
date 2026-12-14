@@ -1237,3 +1237,4 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .ts-exit.current { border-color: var(--accent-line); background: var(--accent-dim); }
 .ts-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-faint); flex: none; }
 .ts-dot.on { background: var(--success); }
+.ts-wait { border: 1px solid var(--accent-line); background: var(--accent-dim); border-radius: var(--radius); padding: 10px; margin-top: 8px; }

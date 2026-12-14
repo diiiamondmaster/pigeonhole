@@ -812,35 +812,71 @@ export async function wsSettingsModal(wsId, opts = {}) {
 
   // ---- 1.5 Tailscale panel: one of your own exit nodes, PC untouched ----
   const tsBody = el('div', {});
-  let tsTimer = null;
+  let tsTimer = null, tsSig = '', tsPending = null;   // pending sign-in link survives re-renders
+  const tsHint = (t) => el('div', { class: 'hint', text: t });
+  const tsAdmin = () => el('button', { class: 'btn btn-sm btn-ghost', text: 'Open Tailscale admin console', onclick: () => PH().tailscale.openExternal('https://login.tailscale.com/admin/machines') });
+  const tsDetails = (st) => {
+    const lines = [st.backendState ? 'State: ' + st.backendState : '', ...(st.health || []).map(h => 'Tailscale says: ' + h), st.lastError ? 'Last error: ' + st.lastError : ''].filter(Boolean);
+    return lines.length ? el('details', { style: { marginTop: '8px' } }, el('summary', { class: 'hint', style: { cursor: 'pointer' }, text: 'Details' }),
+      el('div', { class: 'hint mono', style: { whiteSpace: 'pre-wrap', userSelect: 'text' }, text: [...lines, ...(st.log || []).map(l => '  ' + l)].join('\n') })) : null;
+  };
+  const tsSignIn = async (fresh) => {
+    const r = await PH().tailscale.login(!!fresh);
+    if (r.url) { tsPending = { url: r.url, qr: r.qr || '', at: Date.now() }; PH().tailscale.openExternal(r.url); }
+    else if (r.error) tsPending = { error: r.error, at: Date.now() };
+    tsSig = ''; tsRender();
+  };
   const tsRender = async () => {
     let st;
-    try { st = await PH().tailscale.status(); } catch (e) { st = { phase: 'error', error: String(e.message || e) }; }
+    try { st = await PH().tailscale.status(); } catch (e) { st = { installed: true, phase: 'error', error: String(e.message || e) }; }
     const cur = (S.workspaces().find(x => x.id === w.id) || {}).proxy;
     const routed = !!(cur && cur.enabled && cur.source === 'tailscale');
+    // re-render only when something visible changed (the old 4-second
+    // repaint wiped the sign-in link and made it look like nothing happened)
+    const sig = JSON.stringify([st.phase, st.backendState, st.health, st.lastError, routed, (st.exits || []).map(x => [x.name, x.online, x.active]), tsPending && (tsPending.url || tsPending.error)]);
+    if (sig === tsSig) return;
+    tsSig = sig;
+    if (st.phase !== 'needs-login') tsPending = null;
     if (!st.installed) {
-      tsBody.replaceChildren(el('div', { class: 'hint', text: st.phase === 'unsupported' ? 'Tailscale exits are Windows-only for now.' : 'Tailscale is not installed on this PC. Install it (free) - Pigeonhole only borrows its program files; your PC does not have to be connected or routed.' }),
+      tsBody.replaceChildren(tsHint(st.phase === 'unsupported' ? 'Tailscale exits are Windows-only for now.' : 'Tailscale is not installed on this PC. Install it (free) - Pigeonhole only borrows its program files; your PC does not have to be connected or routed.'),
         st.phase === 'unsupported' ? null : el('button', { class: 'btn btn-sm accent', style: { marginTop: '8px' }, text: 'Get Tailscale', onclick: () => PH().tailscale.openExternal('https://tailscale.com/download/windows') }));
       return;
     }
-    if (st.phase === 'needs-login' || st.phase === 'nostate' || st.phase === 'stopped') {
-      const out = el('div', { style: { marginTop: '8px' } });
-      tsBody.replaceChildren(
-        el('div', { class: 'hint', text: 'Pigeonhole runs its own private Tailscale device ("pigeonhole-\u2026"), proxy-only: only workspaces you route here use it, your PC\u2019s connection stays as it is, and nothing can connect in to it. Sign it in to your tailnet once.' }),
-        el('button', { class: 'btn btn-sm accent', style: { marginTop: '8px' }, text: 'Sign in Pigeonhole\u2019s Tailscale device', onclick: async (e) => {
-          e.currentTarget.disabled = true; out.textContent = 'Asking Tailscale for a sign-in link\u2026';
-          const r = await PH().tailscale.login();
-          if (r.url) {
-            PH().tailscale.openExternal(r.url);
-            out.replaceChildren(el('div', { class: 'hint', text: 'Opened the sign-in page in your normal browser. Approve the device there (or scan the code with your phone), then come back - this panel updates by itself.' }),
-              r.qr ? el('img', { src: r.qr, width: 128, height: 128, style: { marginTop: '6px', imageRendering: 'pixelated', background: '#fff', borderRadius: '6px' } }) : null,
-              el('div', { class: 'hint mono', style: { marginTop: '4px', userSelect: 'text' }, text: r.url }));
-          } else out.textContent = r.running || r.finished ? 'Signed in.' : (r.error || 'No sign-in link yet - try again.');
-          tsRender();
-        } }), out);
+    if (st.phase === 'needs-login') {
+      const kids = [tsHint('Pigeonhole runs its own private Tailscale device ("pigeonhole-\u2026"), proxy-only: only workspaces you route here use it, your PC\u2019s connection stays as it is, and nothing can connect in to it. Sign it in to your tailnet once.')];
+      if (tsPending && tsPending.url) {
+        kids.push(el('div', { class: 'ts-wait' },
+          el('div', { style: { fontWeight: 600, fontSize: '12.5px' }, text: 'Waiting for you to approve the sign-in\u2026' }),
+          tsHint('The Tailscale page opened in your normal browser. Sign in there and press Connect. This panel moves on by itself within a few seconds - no need to click again. On a phone? Scan the code.'),
+          tsPending.qr ? el('img', { src: tsPending.qr, width: 128, height: 128, style: { marginTop: '6px', imageRendering: 'pixelated', background: '#fff', borderRadius: '6px' } }) : null,
+          el('div', { class: 'hint mono', style: { marginTop: '4px', userSelect: 'text', wordBreak: 'break-all' }, text: tsPending.url }),
+          el('div', { class: 'row', style: { gap: '6px', marginTop: '6px' } },
+            el('button', { class: 'btn btn-sm', text: 'Open the sign-in page again', onclick: () => PH().tailscale.openExternal(tsPending.url) }),
+            el('button', { class: 'btn btn-sm btn-ghost', text: 'Start over with a new link', onclick: () => tsSignIn(true) }))));
+      } else {
+        if (tsPending && tsPending.error) kids.push(el('div', { class: 'pill danger', style: { marginTop: '8px' }, text: tsPending.error }));
+        kids.push(el('button', { class: 'btn btn-sm accent', style: { marginTop: '8px' }, text: 'Sign in Pigeonhole\u2019s Tailscale device', onclick: async (e) => { e.currentTarget.disabled = true; e.currentTarget.textContent = 'Asking Tailscale for a sign-in link\u2026'; await tsSignIn(false); } }));
+      }
+      kids.push(tsDetails(st));
+      tsBody.replaceChildren(...kids);
       return;
     }
-    if (st.phase !== 'running') { tsBody.replaceChildren(el('div', { class: 'hint', text: `Tailscale is ${st.phase}${st.error ? ' - ' + st.error : '\u2026'}` })); return; }
+    if (st.phase === 'needs-approval') {
+      tsBody.replaceChildren(
+        el('div', { class: 'pill accent', text: 'Signed in - waiting for approval in your tailnet' }),
+        tsHint(`Your tailnet requires new devices to be approved. In the Tailscale admin console -> Machines, find "${st.self && st.self.name || 'pigeonhole-\u2026'}" and choose Approve. This panel continues by itself.`),
+        el('div', { class: 'row', style: { gap: '6px', marginTop: '6px' } }, tsAdmin()), tsDetails(st));
+      return;
+    }
+    if (st.phase === 'stopped') {
+      tsBody.replaceChildren(tsHint('Pigeonhole\u2019s Tailscale device is signed in but not connected.'),
+        el('button', { class: 'btn btn-sm accent', style: { marginTop: '8px' }, text: 'Connect', onclick: async (e) => { e.currentTarget.disabled = true; await PH().tailscale.connect(); tsSig = ''; tsRender(); } }), tsDetails(st));
+      return;
+    }
+    if (st.phase !== 'running') {
+      tsBody.replaceChildren(tsHint(st.phase === 'error' ? `Tailscale could not start: ${st.error || 'unknown error'}` : 'Connecting to your tailnet\u2026'), tsDetails(st));
+      return;
+    }
     const exits = st.exits || [];
     const list = exits.length ? exits.map(x => el('div', { class: 'ts-exit' + (x.active && routed ? ' current' : '') },
       el('span', { class: 'ts-dot ' + (x.online ? 'on' : 'off') }),
@@ -854,17 +890,19 @@ export async function wsSettingsModal(wsId, opts = {}) {
             await S.refresh(); bus.emit('chrome-updated'); renderExit();
             toast({ title: `Workspace ${w.num} now exits through ${x.name}`, sub: 'Through Pigeonhole\u2019s private Tailscale device - your PC\u2019s own route is unchanged.' + (exits.length > 1 ? ' Other Tailscale workspaces share this exit.' : ''), type: 'success', ic: 'check', timeout: 6000 });
           } catch (err) { toast({ title: 'Could not use that exit', sub: String(err.message || err).slice(0, 160), ic: 'warn', timeout: 8000 }); }
-          tsRender();
+          tsSig = ''; tsRender();
         }
-      }))) : [el('div', { class: 'hint', text: 'Signed in, but no device in your tailnet offers itself as an exit node yet. On the phone or server: Tailscale -> "Run as exit node", then approve it in the Tailscale admin console (Machines -> ... -> Edit route settings).' })];
+      }))) : [tsHint('Signed in, but no device in your tailnet offers itself as an exit node yet. On the phone or server: Tailscale -> "Run as exit node", then approve it in the admin console (Machines -> \u2026 -> Edit route settings -> Use as exit node).'), el('div', { style: { marginTop: '6px' } }, tsAdmin())];
     tsBody.replaceChildren(
-      el('div', { class: 'hint', style: { marginBottom: '6px' }, text: `Signed in as ${st.self ? st.self.name : 'Pigeonhole'}${st.tailnet ? ' on ' + st.tailnet : ''}. Pick an exit node:` }),
+      el('div', { class: 'pill success', style: { marginBottom: '6px' }, text: `Connected as ${st.self ? st.self.name : 'Pigeonhole'}${st.tailnet ? ' \u00b7 ' + st.tailnet : ''}` }),
+      tsHint('Pick an exit node:'),
       ...list,
-      el('div', { class: 'hint', style: { marginTop: '6px' }, text: 'One exit at a time is shared by all Tailscale-routed workspaces. Exits on a phone use its mobile data.' }),
-      el('button', { class: 'btn btn-sm btn-ghost', style: { marginTop: '6px' }, text: 'Sign Pigeonhole\u2019s device out', onclick: async () => { await PH().tailscale.logout(); tsRender(); } }));
+      tsHint('One exit at a time is shared by all Tailscale-routed workspaces. Exits on a phone use its mobile data.'),
+      el('button', { class: 'btn btn-sm btn-ghost', style: { marginTop: '6px' }, text: 'Sign Pigeonhole\u2019s device out', onclick: async () => { await PH().tailscale.logout(); tsSig = ''; tsRender(); } }),
+      tsDetails(st));
   };
   const tsPanel = el('div', { style: { display: mode === 'tailscale' ? '' : 'none', marginTop: '10px' } }, tsBody);
-  const tsWatch = () => { clearInterval(tsTimer); if (mode === 'tailscale') { tsRender(); tsTimer = setInterval(() => { if (!document.body.contains(tsPanel)) { clearInterval(tsTimer); return; } tsRender(); }, 4000); } };
+  const tsWatch = () => { clearInterval(tsTimer); if (mode === 'tailscale') { tsSig = ''; tsRender(); tsTimer = setInterval(() => { if (!document.body.contains(tsPanel)) { clearInterval(tsTimer); return; } tsRender(); }, 3000); } };
 
   // ---- custom panel (the classic fields) ----
   const schemeSeg = el('div', { class: 'seg span2' }, [['socks5', 'SOCKS5'], ['http', 'HTTP']].map(([k, l]) =>
