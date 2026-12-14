@@ -77,7 +77,15 @@ contextBridge.exposeInMainWorld('pigeonhole', {
     notePage: (wsId, ok) => invoke('ph:pool-note-page', wsId, !!ok),
     bulk: () => invoke('ph:pool-bulk'),
     dupes: () => invoke('ph:pool-dupes'),
-    health: () => invoke('ph:pool-health')
+    health: () => invoke('ph:pool-health'),
+    list: () => invoke('ph:pool-list'),
+    sites: () => invoke('ph:pool-sites'),
+    addSite: (url) => invoke('ph:pool-add-site', url),
+    removeSite: (id) => invoke('ph:pool-remove-site', id),
+    prefs: (wsId) => invoke('ph:pool-prefs', wsId),
+    setPrefs: (wsId, patch) => invoke('ph:pool-set-prefs', wsId, patch),
+    use: (wsId, key) => invoke('ph:pool-use', wsId, key),
+    find: (wsId, url) => invoke('ph:pool-find', wsId, url)
   },
   tabs: { save: (wsId, tabs) => invoke('ph:tabs-save', wsId, tabs) },
   history: {

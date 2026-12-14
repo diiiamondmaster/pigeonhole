@@ -42,7 +42,8 @@ const DEFAULT_SETTINGS = {
   theme: 'dark',                 // system | dark | light      (chrome + internal pages; 1.3.0)
   wsAnim: true,                  // fading switch trail on workspace tiles
   poolAutoNewWorkspaces: true,  // free pool: route new workspaces automatically
-  poolBlockCountries: 'RU,BY,HK,CN,MO,KP,IR,SY,CU',   // pool exits never come from these (ISO codes)
+  poolBlockCountries: 'RU,BY,HK,CN,MO,KP,IR,SY,CU',
+  poolTestSites: [],          // extra sites the pool tests exits against (max 4)   // pool exits never come from these (ISO codes)
   vaultEncrypted: false,
   downloadsDir: ''
 };

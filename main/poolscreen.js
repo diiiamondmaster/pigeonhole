@@ -109,15 +109,27 @@ function orderBySourceYield(byKeyMap, stats, cap) {
   return out;
 }
 
-// ---- reputation / strict-site acceptance ----
-const TRUST_TARGETS = [
+// ---- reputation / per-site acceptance (1.5) ----
+// Built-in strict sites, plus any the owner adds (settings.poolTestSites).
+// Each exit keeps a per-site table {id: {ok, code, at}} instead of one score:
+// an exit Google refuses can still be perfect for AWS, and vice versa.
+const okish = (r) => r.code >= 200 && r.code < 400;
+const BUILTIN_SITES = [
   // AWS sign-up: a flagged IP gets a flat 403 before any page loads
-  { id: 'aws', url: 'https://signup.aws.amazon.com/billing/signup/service?app=AmazonQuickSuite&tier=free&funnel=boost',
-    ok: (r) => r.code >= 200 && r.code < 400 },
+  { id: 'aws-signup', label: 'AWS sign-up', short: 'AWS new', url: 'https://signup.aws.amazon.com/billing/signup/service?app=AmazonQuickSuite&tier=free&funnel=boost', ok: okish },
+  // AWS sign-in: refused separately (and more often) than sign-up
+  { id: 'aws-signin', label: 'AWS sign-in', short: 'AWS login', url: 'https://signin.aws.amazon.com/signin?client_id=arn%3Aaws%3Asignin%3A%3A%3Aconsole%2Fcanvas&redirect_uri=https%3A%2F%2Fconsole.aws.amazon.com%2Fconsole%2Fhome', ok: okish },
   // Google search: a flagged IP is redirected to /sorry/ (captcha) or 429
-  { id: 'google', url: 'https://www.google.com/search?q=weather&hl=en',
-    ok: (r) => r.code === 200 && !/\/sorry\//.test(r.finalUrl || '') }
+  { id: 'google', label: 'Google', short: 'Google', url: 'https://www.google.com/search?q=weather&hl=en', ok: (r) => r.code === 200 && !/\/sorry\//.test(r.finalUrl || '') }
 ];
+function siteFromUrl(u) {
+  let url;
+  try { url = new URL(/^https?:\/\//i.test(u) ? u : 'https://' + u); } catch { return null; }
+  if (!/^https?:$/.test(url.protocol)) return null;
+  const host = url.hostname.replace(/^www\./, '');
+  return { id: host, label: host, url: url.toString(), ok: okish, custom: true };
+}
+const TRUST_TARGETS = BUILTIN_SITES;   // back-compat name
 
 function fetchVia(partName, cand, url, ua, timeoutMs) {
   return new Promise(async (resolve) => {
@@ -155,19 +167,27 @@ function fetchVia(partName, cand, url, ua, timeoutMs) {
   });
 }
 
-// Returns {aws: true|false|null, google: ..., at, score} - null = no answer
-// (timeout): unknown, not guilty.
-async function trust(partName, cand, ua, timeoutMs = 15000) {
-  const out = { at: Date.now() };
-  let pass = 0, fail = 0;
-  for (const t of TRUST_TARGETS) {
-    const r = await fetchVia(partName, cand, t.url, ua, timeoutMs);
-    if (r && r.mitm) { out.mitm = true; out[t.id] = false; fail++; break; }
-    out[t.id] = r ? !!t.ok(r) : null;
-    if (out[t.id] === true) pass++; else if (out[t.id] === false) fail++;
+// One site through one exit: {ok: true|false|null, code, at, mitm?}.
+// null = no answer (timeout) - unknown, not guilty.
+async function testSite(partName, cand, site, ua, timeoutMs = 15000) {
+  const r = await fetchVia(partName, cand, site.url, ua, timeoutMs);
+  if (!r) return { ok: null, code: 0, at: Date.now() };
+  if (r.mitm) return { ok: false, code: -1, mitm: true, at: Date.now() };
+  return { ok: !!site.ok(r), code: r.code, at: Date.now() };
+}
+
+// All given sites through one exit. Stops at the first MITM verdict.
+async function trust(partName, cand, ua, sites = BUILTIN_SITES, timeoutMs = 15000) {
+  const out = { at: Date.now(), sites: {}, pass: 0, fail: 0 };
+  for (const site of sites) {
+    const t = await testSite(partName, cand, site, ua, timeoutMs);
+    out.sites[site.id] = t;
+    if (t.mitm) { out.mitm = true; out.fail++; break; }
+    if (t.ok === true) out.pass++; else if (t.ok === false) out.fail++;
   }
-  out.pass = pass; out.fail = fail;
+  out.aws = out.sites['aws-signup'] ? out.sites['aws-signup'].ok : null;
+  out.google = out.sites.google ? out.sites.google.ok : null;
   return out;
 }
 
-module.exports = { handshake, screen, noteSource, decaySources, yieldOf, orderBySourceYield, trust, TRUST_TARGETS };
+module.exports = { handshake, screen, noteSource, decaySources, yieldOf, orderBySourceYield, trust, testSite, siteFromUrl, BUILTIN_SITES, TRUST_TARGETS };

@@ -675,11 +675,132 @@ export async function wsSettingsModal(wsId, opts = {}) {
     }
   });
   regionSel.addEventListener('change', () => { if (mode === 'auto') goAuto(regionSel.value); });
+
+  // ---- 1.5: lock, find-for-site, exit browser ----
+  const KIND_TXT = { residential: 'Home', mobile: 'Mobile', datacenter: 'Datacenter' };
+  const lockBox = el('input', { type: 'checkbox' });
+  const lockRow = el('label', { class: 'row', style: { gap: '6px', alignItems: 'center', fontSize: '12px', cursor: 'pointer', marginBottom: '6px' }, title: 'While locked, Pigeonhole never swaps this exit on its own - use it for sign-ups and other sessions that must keep one IP. A hostile exit is still replaced.' },
+    lockBox, el('span', { text: 'Lock this exit - no automatic swaps (sign-ups, banking, anything session-sensitive)' }));
+  lockBox.addEventListener('change', async () => {
+    await PH().pool.setPrefs(w.id, { locked: lockBox.checked });
+    toast({ title: lockBox.checked ? 'Exit locked' : 'Exit unlocked', sub: lockBox.checked ? 'This workspace keeps its exit until you change it.' : 'Pigeonhole may swap the exit again when it dies or a better one shows up.', ic: 'check', timeout: 4000 });
+  });
+  const findOut = el('div', { class: 'hint', style: { marginTop: '4px', minHeight: '14px' } });
+  const findBtn = el('button', {
+    class: 'btn btn-sm accent', html: icon('globe', 13) + ' Find an exit for this site',
+    title: 'Tests exits against the page open in this workspace, in the background, and switches only to one the site accepts. The winner is remembered for next time.',
+    onclick: async () => {
+      const url = Tabs.currentTab(w.id)?.url || '';
+      if (!/^https?:/i.test(url)) { findOut.textContent = 'Open the site in this workspace first, then try again.'; return; }
+      let host = ''; try { host = new URL(url).hostname; } catch { }
+      findBtn.disabled = true; findOut.textContent = `Testing exits against ${host}\u2026 your current page is untouched until one passes.`;
+      try {
+        const r = await PH().pool.find(w.id, url);
+        if (r.ok) {
+          findOut.textContent = r.kept ? `Your current exit already works for ${host}.` : `Found one after ${r.tested} test${r.tested === 1 ? '' : 's'}: ${r.exit.country || '??'} ${KIND_TXT[r.exit.kind] || ''} ${r.exit.host} - switched and remembered for ${host}.`;
+          await renderExit(); renderBrowser();
+        } else findOut.textContent = `None of the ${r.tested} exits tested were accepted by ${host}. Try again in a few minutes - the pool keeps topping up.`;
+      } catch (e) { findOut.textContent = String(e.message || e).slice(0, 120); }
+      findBtn.disabled = false;
+    }
+  });
+
+  // exit browser: filters (saved per workspace) + a ranked, clickable list
+  const fSite = el('select', { class: 'input', style: { width: 'auto' } });
+  const fCountries = el('input', { class: 'input mono', placeholder: 'only: US,CA', title: 'Only these countries (ISO codes)', style: { width: '120px' } });
+  const fExclude = el('input', { class: 'input mono', placeholder: 'never: IN,BR', title: 'Never these countries (ISO codes)', style: { width: '120px' } });
+  const fKind = el('select', { class: 'input', style: { width: 'auto' } },
+    ...[['', 'Any type'], ['resmobile', 'Home + mobile'], ['residential', 'Home only'], ['mobile', 'Mobile only']].map(([v, t]) => el('option', { value: v, text: t })));
+  const fSpeed = el('select', { class: 'input', style: { width: 'auto' } },
+    ...[[0, 'Any speed'], [600, '< 600 ms'], [1200, '< 1.2 s'], [2500, '< 2.5 s']].map(([v, t]) => el('option', { value: String(v), text: t })));
+  const addSiteIn = el('input', { class: 'input mono', placeholder: '+ test another site, e.g. reddit.com (Enter)', style: { flex: '1', minWidth: '220px' } });
+  const listBox = el('div', { class: 'exit-list', style: { maxHeight: '260px', overflowY: 'auto', marginTop: '8px', border: '1px solid var(--border, rgba(127,127,127,.25))', borderRadius: '8px' } });
+  const listHint = el('div', { class: 'hint', style: { marginTop: '4px' } });
+  let siteDefs = [];
+  const mark = (ok) => ok === true ? '\u2713' : ok === false ? '\u2717' : '\u00b7';
+  const markColor = (ok) => ok === true ? 'var(--success)' : ok === false ? 'var(--danger)' : 'var(--text-faint)';
+  const saveFilter = async () => {
+    await PH().pool.setPrefs(w.id, { filter: { site: fSite.value, countries: fCountries.value, exclude: fExclude.value, kind: fKind.value, maxMs: Number(fSpeed.value) } });
+    renderBrowser();
+  };
+  [fSite, fKind, fSpeed].forEach(x => x.addEventListener('change', saveFilter));
+  [fCountries, fExclude].forEach(x => x.addEventListener('change', saveFilter));
+  addSiteIn.addEventListener('keydown', async (e) => {
+    if (e.key !== 'Enter' || !addSiteIn.value.trim()) return;
+    try { siteDefs = await PH().pool.addSite(addSiteIn.value.trim()); addSiteIn.value = ''; await loadSites(); toast({ title: 'Site added to the exit tests', sub: 'Exits are tested against it as the pool refreshes.', ic: 'check', timeout: 4000 }); }
+    catch (err) { toast({ title: 'Could not add that site', sub: String(err.message || err), ic: 'warn' }); }
+  });
+  const loadSites = async () => {
+    siteDefs = await PH().pool.sites();
+    const keep = fSite.value;
+    fSite.replaceChildren(el('option', { value: '', text: 'Works for: any site' }), ...siteDefs.map(x => el('option', { value: x.id, text: 'Works for: ' + x.label })));
+    fSite.value = keep;
+  };
+  const passesFilter = (x) => {
+    const inc = fCountries.value.toUpperCase().split(/[\s,;]+/).filter(Boolean), exc = fExclude.value.toUpperCase().split(/[\s,;]+/).filter(Boolean);
+    if (fSite.value && x.sites[fSite.value] !== true) return false;
+    if (inc.length && !inc.includes(x.country)) return false;
+    if (exc.length && exc.includes(x.country)) return false;
+    if (fKind.value === 'residential' && x.kind !== 'residential') return false;
+    if (fKind.value === 'resmobile' && !['residential', 'mobile'].includes(x.kind)) return false;
+    if (fKind.value === 'mobile' && x.kind !== 'mobile') return false;
+    if (Number(fSpeed.value) && x.ms > Number(fSpeed.value)) return false;
+    return true;
+  };
+  const renderBrowser = async () => {
+    let rows = [];
+    try { rows = await PH().pool.list(); } catch { }
+    const cur = (S.workspaces().find(x => x.id === w.id) || {}).proxy;
+    const curKey = cur && cur.enabled ? `${cur.host}:${cur.port}` : '';
+    const shown = rows.filter(passesFilter).slice(0, 60);
+    const head = el('div', { class: 'exit-row exit-head' }, ...['', 'Type', 'Speed', 'Up', ...siteDefs.map(x => x.short || x.label), 'Used by', ''].map(t => el('span', { text: t })));
+    listBox.style.setProperty('--exit-sites', String(siteDefs.length || 1));
+    listBox.replaceChildren(head, ...shown.map(x => el('div', { class: 'exit-row' + (x.key === curKey ? ' current' : '') + (x.cooling ? ' cooling' : ''), title: `${x.protocol.toUpperCase()} ${x.key}${x.cooling ? ' - cooling (missed a check, re-testing)' : ''}` },
+      el('span', { class: 'mono', text: x.country || '??' }),
+      el('span', { text: KIND_TXT[x.kind] || '?' }),
+      el('span', { text: x.ms ? x.ms + ' ms' : '?' }),
+      el('span', { text: x.upMin >= 60 ? Math.round(x.upMin / 60) + ' h' : x.upMin + ' m' }),
+      ...siteDefs.map(sd => el('span', { text: mark(x.sites[sd.id]), style: { color: markColor(x.sites[sd.id]), fontWeight: 600 } })),
+      el('span', { text: x.key === curKey ? 'this one' : (x.usedBy ? 'Ws ' + x.usedBy : '') }),
+      x.key === curKey || x.usedBy ? el('span') : el('button', {
+        class: 'btn btn-sm', text: 'Use', onclick: async () => {
+          try { await PH().pool.use(w.id, x.key); await renderExit(); renderBrowser(); toast({ title: `Workspace ${w.num} now exits via ${x.country || '??'} ${KIND_TXT[x.kind] || ''}`, sub: x.key, ic: 'check', type: 'success', timeout: 4000 }); }
+          catch (e) { toast({ title: 'Could not switch', sub: String(e.message || e), ic: 'warn' }); renderBrowser(); }
+        }
+      }))));
+    listHint.textContent = `${shown.length} of ${rows.length} exits match \u00b7 \u2713 accepted \u00b7 \u2717 refused \u00b7 \u00b7 not tested yet \u00b7 filters are saved for this workspace and steer automatic picks too.`;
+  };
+  const browser = el('div', { style: { display: 'none', marginTop: '8px' } },
+    el('div', { class: 'row', style: { flexWrap: 'wrap', gap: '6px', alignItems: 'center' } }, fSite, fKind, fSpeed),
+    el('div', { class: 'row', style: { flexWrap: 'wrap', gap: '6px', alignItems: 'center', marginTop: '6px' } }, fCountries, fExclude, addSiteIn),
+    listBox, listHint);
+  const browseBtn = el('button', {
+    class: 'btn btn-sm', html: icon('search', 13) + ' Browse exits',
+    onclick: async () => {
+      const open = browser.style.display === 'none';
+      browser.style.display = open ? '' : 'none';
+      if (open) { await loadSites(); await renderBrowser(); }
+    }
+  });
+  (async () => {
+    try {
+      const pr = await PH().pool.prefs(w.id);
+      lockBox.checked = !!(pr && pr.locked);
+      const f = (pr && pr.filter) || {};
+      await loadSites();
+      fSite.value = f.site || ''; fCountries.value = f.countries || ''; fExclude.value = f.exclude || '';
+      fKind.value = f.kind || ''; fSpeed.value = String(f.maxMs || 0);
+    } catch { }
+  })();
   const autoPanel = el('div', { style: { display: mode === 'auto' ? '' : 'none', marginTop: '10px' } },
     el('div', { class: 'row', style: { marginBottom: '8px', flexWrap: 'wrap', gap: '8px', alignItems: 'center' } },
       exitChip, rotateBtn),
     el('div', { class: 'row', style: { marginBottom: '6px', flexWrap: 'wrap', gap: '8px', alignItems: 'center' } },
       el('span', { class: 'hint', style: { margin: '0' }, text: 'Prefer a region:' }), regionSel),
+    lockRow,
+    el('div', { class: 'row', style: { flexWrap: 'wrap', gap: '8px', alignItems: 'center' } }, findBtn, browseBtn),
+    findOut,
+    browser,
     poolStat,
     el('div', { class: 'hint', style: { marginTop: '6px' }, text: 'Pigeonhole picks a verified community proxy, watches it continuously (latency, reliability and your own page loads feed its score) and swaps it in the background when it dies or a clearly better one shows up - pages never reload mid-swap. Community exits are run by volunteers: HTTPS stays end-to-end encrypted, but the operator sees plain-HTTP traffic and the exit IP.' }));
 

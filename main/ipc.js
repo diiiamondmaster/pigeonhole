@@ -337,6 +337,15 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
   // public IP) right now - the UI turns this into a non-intrusive warning
   ipcMain.handle('ph:pool-dupes', () => pool.exitDupes());
   ipcMain.handle('ph:pool-health', () => pool.exitHealth());
+  // 1.5 exit browser / per-site finder / per-workspace filter + lock
+  ipcMain.handle('ph:pool-list', () => pool.list({ limit: 120 }));
+  ipcMain.handle('ph:pool-sites', () => pool.sites());
+  ipcMain.handle('ph:pool-add-site', (_e, url) => pool.addSite(String(url || '').slice(0, 300)));
+  ipcMain.handle('ph:pool-remove-site', (_e, id) => pool.removeSite(String(id || '').slice(0, 120)));
+  ipcMain.handle('ph:pool-prefs', (_e, wsId) => { if (!WS_ID.test(wsId || '')) throw bad('bad id'); return pool.getPrefs(wsId); });
+  ipcMain.handle('ph:pool-set-prefs', (_e, wsId, patch) => { if (!WS_ID.test(wsId || '')) throw bad('bad id'); return pool.setPrefs(wsId, patch && typeof patch === 'object' ? patch : {}); });
+  ipcMain.handle('ph:pool-use', (_e, wsId, key) => { if (!WS_ID.test(wsId || '')) throw bad('bad id'); return pool.useExit(wsId, String(key || '').slice(0, 60)); });
+  ipcMain.handle('ph:pool-find', (_e, wsId, url) => { if (!WS_ID.test(wsId || '')) throw bad('bad id'); return pool.findFor(wsId, String(url || '').slice(0, 2000)); });
 
   // proxy mode switch: 'direct' | 'auto' | 'custom' (custom is applied by the
   // normal ph:ws-set-proxy flow once the user fills the fields)

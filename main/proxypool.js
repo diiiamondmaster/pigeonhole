@@ -96,6 +96,15 @@ const TRUST_TOP = 40;                     // reputation-check this many content-
 const TRUST_PARTITIONS = 6;
 const TRUST_BUDGET_MS = 90000;
 const TRUST_TTL_MS = 6 * 60 * 60 * 1000;  // re-check an exit's reputation after this
+// 1.5 pool engine: continuous top-up instead of one 12-minute batch
+const POOL_TARGET = 150;                  // keep this many fresh verified exits
+const TOPUP_EVERY_MS = 3 * 60 * 1000;     // top-up cadence while below target
+const TRIED_TTL_MS = 25 * 60 * 1000;      // don't re-screen a candidate sooner than this
+const ALL_CANDS_TTL_MS = 40 * 60 * 1000;  // re-fetch the source lists after this
+const VERIFIED_CAP = 500;                 // remembered exits (fresh + cooling)
+const DEAD_FOR_GOOD = 4;                  // failed probes in a row before an exit is forgotten
+const KEEP_PARTITIONS = 6;                // parallel re-probes of cooling exits per sweep
+const REVALIDATE_MAX = 30;
 
 // Country -> region cluster. Used for proximity scoring: same country beats
 // same region beats the other side of the planet. Country codes appear once.
@@ -148,6 +157,8 @@ function noteActivity(wsId) { if (wsId) activeAt.set(wsId, Date.now()); }
 const inUse = (wsId) => Date.now() - (activeAt.get(wsId) || 0) < envMs('PH_POOL_IN_USE_MS', IN_USE_MS);
 
 const st = {
+  allCands: null, allAt: 0,  // last fetched source lists (Map key -> cand)
+  triedAt: new Map(),       // key -> last handshake-screen time
   srcStats: {},             // per-source yield {tried, alive, trusted}
   phase: 'idle',            // idle | fetching | checking | supervising
   fetchedAt: 0,
@@ -268,7 +279,7 @@ function parseGeonode(text, protocol) {
 
 // ---- country enrichment (one free batch call, best effort) ----
 async function enrichCountries(cands) {
-  const missing = cands.filter(c => !c.country || !c.tz).map(c => c.ip);
+  const missing = cands.filter(c => !c.country || !c.tz || !c.kind).map(c => c.ip);
   if (!missing.length) return;
   const uniq = [...new Set(missing)].slice(0, GEO_BATCH * 2);
   for (let i = 0; i < uniq.length; i += GEO_BATCH) {
@@ -277,7 +288,7 @@ async function enrichCountries(cands) {
       const body = JSON.stringify(slice);
       const res = await new Promise((resolve, reject) => {
         // fields MUST name 'query' - the response carries it only when asked
-        const req = http.request('http://ip-api.com/batch?fields=status,countryCode,timezone,query', {
+        const req = http.request('http://ip-api.com/batch?fields=status,countryCode,timezone,hosting,mobile,query', {
           method: 'POST', timeout: 8000, headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) }
         }, r => { const c = []; r.on('data', d => c.push(d)); r.on('end', () => resolve(JSON.parse(Buffer.concat(c).toString('utf8')))); });
         req.on('timeout', () => req.destroy(new Error('timeout')));
@@ -285,8 +296,8 @@ async function enrichCountries(cands) {
         req.end(body);
       });
       const byIp = new Map();
-      (Array.isArray(res) ? res : []).forEach(r => { if (r && r.status === 'success') byIp.set(String(r.query || ''), { cc: String(r.countryCode || '').toUpperCase(), tz: String(r.timezone || '') }); });
-      cands.forEach(c => { const g = byIp.get(c.ip); if (!g) return; if (!c.country) c.country = g.cc; if (!c.tz && g.tz && (!c.country || c.country === g.cc)) c.tz = g.tz; });
+      (Array.isArray(res) ? res : []).forEach(r => { if (r && r.status === 'success') byIp.set(String(r.query || ''), { cc: String(r.countryCode || '').toUpperCase(), tz: String(r.timezone || ''), kind: r.mobile ? 'mobile' : (r.hosting ? 'datacenter' : 'residential') }); });
+      cands.forEach(c => { const g = byIp.get(c.ip); if (!g) return; if (!c.country) c.country = g.cc; if (!c.tz && g.tz && (!c.country || c.country === g.cc)) c.tz = g.tz; if (!c.kind && g.kind) c.kind = g.kind; });
     } catch { /* geo is a nice-to-have */ }
   }
 }
@@ -340,6 +351,11 @@ function scoreOf(v) {
   // raw speed - a fast exit that AWS / Google refuse is useless for the
   // sign-ins people actually do
   if (v.trust) s += (v.trust.pass || 0) * 16 - (v.trust.fail || 0) * 22;
+  // 1.5: residential and mobile exits are what strict sites trust; exits
+  // that have stayed up for hours are worth more than ones that just appeared
+  if (v.kind === 'mobile') s += 10; else if (v.kind === 'residential') s += 6; else if (v.kind === 'datacenter') s -= 4;
+  const upH = (num(v.lastOkAt, 0) - num(v.firstOkAt, num(v.lastOkAt, 0))) / 3600000;
+  if (upH > 0) s += Math.min(15, upH * 5);
   return Math.round(s * 10) / 10;
 }
 const freshOk = (v) => v && (now() - num(v.lastOkAt, 0) < PROXY_USABLE_MS);
@@ -486,13 +502,13 @@ async function checkAll(cands, checkUrl, prevByKey, tier2Enabled = true) {
         if (prev) {
           v.ewmaMs = prev.ewmaMs ? Math.round(prev.ewmaMs * 0.6 + ms * 0.4) : ms;
           v.okCount = (prev.okCount || 0) + 1; v.failCount = prev.failCount || 0;
-          v.tier2 = prev.tier2; v.tier2Ms = prev.tier2Ms; v.kbps = prev.kbps; v.trust = prev.trust; v.srcs = v.srcs || prev.srcs;
+          v.tier2 = prev.tier2; v.tier2Ms = prev.tier2Ms; v.kbps = prev.kbps; v.trust = prev.trust; v.srcs = v.srcs || prev.srcs; v.sites = prev.sites; v.firstOkAt = prev.firstOkAt || now(); v.kind = v.kind || prev.kind;
           v.pageFails = prev.pageFails || 0; v.pageOks = prev.pageOks || 0;
           v.lastPageFailAt = prev.lastPageFailAt; v.lastPageOkAt = prev.lastPageOkAt;
-        } else { v.ewmaMs = ms; v.okCount = 1; v.failCount = 0; }
+        } else { v.ewmaMs = ms; v.okCount = 1; v.failCount = 0; v.firstOkAt = now(); }
         v.failStreak = 0; v.lastOkAt = now();
         verified.push(v);
-        st.verified = verified;   // live progress for status()
+        st.checking = verified.length;   // live progress (never replaces the pool mid-check)
       } else {
         const prev = prevByKey.get(keyOf(cand));
         if (prev) { prev.failCount = (prev.failCount || 0) + 1; prev.failStreak = (prev.failStreak || 0) + 1; prev.lastFailAt = now(); }
@@ -527,7 +543,7 @@ async function checkAll(cands, checkUrl, prevByKey, tier2Enabled = true) {
         } else {
           v.tier2 = false;                                               // 204-only liar
         }
-        st.verified = verified;   // live progress
+        st.checking = verified.length;   // live progress (never replaces the pool mid-check)
       }
     }));
   } else {
@@ -585,48 +601,8 @@ async function refresh({ force = false } = {}) {
           }
         }
       }
-      // warm start: previously verified first, then a yield-weighted sample
-      // across every source, handshake-screened in Node before any Chromium
-      // probe (see poolscreen.js - the old fetch-order slice of 300 meant
-      // ~1 live exit per hundred tries)
-      const prevVerified = (st.verified || []).slice();
-      const prevKeys = new Set(prevVerified.map(keyOf));
-      for (const k of prevKeys) byKey.delete(k);
-      screen.decaySources(st.srcStats);
-      const sample = screen.orderBySourceYield(byKey, st.srcStats, SCREEN_CAP);
-      st.phase = 'screening';
-      const sc = await screen.screen(sample, {
-        want: SCREEN_WANT, budgetMs: envMs('PH_POOL_SCREEN_BUDGET_MS', 45000),
-        onResult: (c, ms) => { for (const n of (c.srcs || [c.src])) { screen.noteSource(st.srcStats, n, 'tried'); if (ms != null) screen.noteSource(st.srcStats, n, 'alive'); } }
-      });
-      st.lastScreen = { tried: sc.tried, alive: sc.alive.length, ms: sc.ms, pool: byKey.size + prevKeys.size };
-      let cands = [...prevVerified.map(v => ({ ...v })), ...sc.alive].slice(0, MAX_CANDIDATES);
-      st.candidates = cands;
-      st.fetchedAt = now();
-      await enrichCountries(cands).catch(() => { });
-      // owner policy: blacklisted countries (RU by default) never even get
-      // probed - dead weight that every site blocks anyway
-      cands = cands.filter(c => !blockedCountry(c.country));
-      if (!cands.length) {
-        // all sources failed and nothing new: keep the old verified set if any
-        return status();
-      }
-      st.phase = 'checking';
-      // tier-2 direct control (fail-open: no gate when the target is down)
-      st.tier2Known = await controlTarget(getTier2Url()).catch(() => false);
-      const prevByKey = new Map(prevVerified.map(v => [keyOf(v), v]));
-      const fresh = await checkAll(cands, getCheckUrl(), prevByKey, st.tier2Known);
-      // the tier-2 trace may have just resolved a survivor onto the
-      // blacklist (loc=RU): retire it here, before it can be assigned
-      const clean = fresh.filter(v => !blockedCountry(v.country));
-      const keep = prevVerified.filter(v => freshOk(v) && now() - (v.verifiedAt || 0) < EXIT_FRESH_MS && !blockedCountry(v.country));
-      st.verified = mergeVerified(keep, clean);
-      st.lastRefresh = { at: now(), verifiedMs: now() - st.fetchedAt, fresh: fresh.length };
-      // reputation stage: do strict sites accept the best exits?
-      const tt0 = now();
-      try { await trustStage(); } catch (e) { st.lastRefresh.trustErr = String(e && e.message || e).slice(0, 120); }
-      st.lastRefresh.trustMs = now() - tt0;
-      return status();
+      st.allCands = byKey; st.allAt = now();
+      return await verifyBatch();
     } finally {
       // a refresh promise that never settles wedges the pool forever (the
       // single-flight guard would keep returning it): whatever happened,
@@ -639,10 +615,86 @@ async function refresh({ force = false } = {}) {
   return st.inflight;
 }
 
+// One screening + verification round over the cached source lists (the lists
+// themselves are re-fetched by refresh() at most every ALL_CANDS_TTL_MS).
+async function verifyBatch() {
+  // warm start: previously verified first, then a yield-weighted sample
+  // across every source, handshake-screened in Node before any Chromium
+  // probe (see poolscreen.js - the old fetch-order slice of 300 meant
+  // ~1 live exit per hundred tries)
+  const prevVerified = (st.verified || []).slice();
+  const prevKeys = new Set(prevVerified.map(keyOf));
+  const tnow = now();
+  const byKey = new Map([...(st.allCands || new Map())].filter(([k]) => !prevKeys.has(k) && !(tnow - (st.triedAt.get(k) || 0) < TRIED_TTL_MS)));
+  screen.decaySources(st.srcStats);
+  const sample = screen.orderBySourceYield(byKey, st.srcStats, SCREEN_CAP);
+  st.phase = 'screening';
+  const sc = await screen.screen(sample, {
+    want: SCREEN_WANT, budgetMs: envMs('PH_POOL_SCREEN_BUDGET_MS', 45000),
+    onResult: (c, ms) => { st.triedAt.set(keyOf(c), now()); for (const n of (c.srcs || [c.src])) { screen.noteSource(st.srcStats, n, 'tried'); if (ms != null) screen.noteSource(st.srcStats, n, 'alive'); } }
+  });
+  st.lastScreen = { tried: sc.tried, alive: sc.alive.length, ms: sc.ms, pool: byKey.size + prevKeys.size };
+  // cooling exits get a re-check alongside the fresh survivors; fresh
+  // exits stay as they are (the supervisor keeps them warm)
+  const cooling = prevVerified.filter(v => !freshOk(v)).sort(byScore).slice(0, 60).map(v => ({ ...v }));
+  let cands = [...cooling, ...sc.alive].slice(0, MAX_CANDIDATES);
+  st.candidates = cands;
+  st.fetchedAt = now();
+  await enrichCountries(cands).catch(() => { });
+  // owner policy: blacklisted countries (RU by default) never even get
+  // probed - dead weight that every site blocks anyway
+  cands = cands.filter(c => !blockedCountry(c.country));
+  if (!cands.length) {
+    // all sources failed and nothing new: keep the old verified set if any
+    return status();
+  }
+  st.phase = 'checking';
+  // tier-2 direct control (fail-open: no gate when the target is down)
+  st.tier2Known = await controlTarget(getTier2Url()).catch(() => false);
+  const prevByKey = new Map(prevVerified.map(v => [keyOf(v), v]));
+  const fresh = await checkAll(cands, getCheckUrl(), prevByKey, st.tier2Known);
+  // the tier-2 trace may have just resolved a survivor onto the
+  // blacklist (loc=RU): retire it here, before it can be assigned
+  const clean = fresh.filter(v => !blockedCountry(v.country));
+  // 1.5: keep everything that is not confirmed dead - the old 15-minute
+  // freshness cut dropped working exits on every refresh (the "early
+  // retirement" that drained long sessions)
+  const keep = prevVerified.filter(v => (v.failStreak || 0) < DEAD_FOR_GOOD && !blockedCountry(v.country));
+  st.verified = capVerified(mergeVerified(keep, clean));   // fresh results win over remembered ones
+  await enrichCountries(st.verified.filter(v => !v.kind).slice(0, GEO_BATCH)).catch(() => { });
+  st.lastRefresh = { at: now(), verifiedMs: now() - st.fetchedAt, fresh: fresh.length };
+  // reputation stage: do strict sites accept the best exits?
+  const tt0 = now();
+  try { await trustStage(); } catch (e) { st.lastRefresh.trustErr = String(e && e.message || e).slice(0, 120); }
+  st.lastRefresh.trustMs = now() - tt0;
+  return status();
+}
+
+function capVerified(list) {
+  if (list.length <= VERIFIED_CAP) return list;
+  return [...list].sort(byScore).slice(0, VERIFIED_CAP);
+}
+
+// Continuous top-up: below POOL_TARGET fresh exits, screen the next slice of
+// the cached lists (cheap) instead of waiting for the next full refresh.
+async function topUp() {
+  if (OFF() || st.inflight || !hook.store) return;
+  const any = hook.store.state.workspaces.some(w => w.proxy && w.proxy.mode === 'auto') || (hook.store.state.settings && hook.store.state.settings.poolAutoNewWorkspaces);
+  if (!any) return;
+  if (st.verified.filter(freshOk).length >= envNum('PH_POOL_TARGET', POOL_TARGET)) return;
+  if (!st.allCands || now() - (st.allAt || 0) > ALL_CANDS_TTL_MS) return refresh({ force: true }).catch(() => { });
+  st.inflight = (async () => {
+    try { return await verifyBatch(); }
+    finally { st.phase = 'idle'; st.inflight = null; saveCache(); }
+  })();
+  return st.inflight;
+}
+
 async function trustStage() {
   const ua = require('./trust').CHROME_UA;
+  const sites = testSites();
   const due = st.verified
-    .filter(v => freshOk(v) && v.tier2 && !blockedCountry(v.country) && (!v.trust || now() - num(v.trust.at, 0) > TRUST_TTL_MS))
+    .filter(v => freshOk(v) && v.tier2 && !blockedCountry(v.country) && (!v.trust || now() - num(v.trust.at, 0) > TRUST_TTL_MS || sites.some(x => !(v.sites || {})[x.id])))
     .sort(byScore).slice(0, TRUST_TOP);
   if (!due.length) return;
   st.phase = 'trust';
@@ -650,23 +702,69 @@ async function trustStage() {
   await Promise.all(Array.from({ length: TRUST_PARTITIONS }, async (_x, p) => {
     while (i < due.length && now() - t0 < envMs('PH_POOL_TRUST_BUDGET_MS', TRUST_BUDGET_MS)) {
       const v = due[i++];
-      const t = await screen.trust(`pool-trust-${p}`, v, ua);
-      v.trust = t;
-      if (t.mitm) mitmHosts.add(v.ip);
+      const t = await screen.trust(`pool-trust-${p}`, v, ua, sites);
+      v.sites = { ...(v.sites || {}), ...t.sites };
+      v.trust = summarize(v);
+      if (t.mitm) { mitmHosts.add(v.ip); v.trust.mitm = true; }
       // an assigned exit learns its verdict live (Network panel chip)
       try {
         for (const w of hook.store.state.workspaces) {
           if (w.proxy && w.proxy.enabled && w.proxy.mode === 'auto' && w.proxy.host === v.ip && Number(w.proxy.port) === Number(v.port)) {
-            w.proxy.trust = { aws: t.aws, google: t.google, at: t.at }; hook.store.save(); hook.send('state-changed', { reason: 'ws-proxy', wsId: w.id });
+            w.proxy.trust = { aws: v.trust.aws, google: v.trust.google, at: v.trust.at }; hook.store.save(); hook.send('state-changed', { reason: 'ws-proxy', wsId: w.id });
           }
         }
       } catch { }
-      if (t.pass >= 2) for (const n of (v.srcs || [v.src]).filter(Boolean)) screen.noteSource(st.srcStats, n, 'trusted');
+      if (v.trust.pass >= 2) for (const n of (v.srcs || [v.src]).filter(Boolean)) screen.noteSource(st.srcStats, n, 'trusted');
     }
   }));
   st.verified.sort(byScore);
 }
 const trusted = (v) => !!(v.trust && v.trust.pass >= 1 && !v.trust.fail);
+
+// ---- per-site table (1.5) ----
+function testSites() {
+  const extra = ((hook.store && hook.store.state.settings && hook.store.state.settings.poolTestSites) || [])
+    .map(u => screen.siteFromUrl(u)).filter(Boolean).slice(0, 4);
+  return [...screen.BUILTIN_SITES, ...extra];
+}
+// v.sites -> {pass, fail, aws, google, at}: fresh results only
+function summarize(v) {
+  const out = { pass: 0, fail: 0, at: 0, aws: null, google: null, mitm: !!(v.trust && v.trust.mitm) };
+  for (const [id, r] of Object.entries(v.sites || {})) {
+    if (!r || now() - num(r.at, 0) > TRUST_TTL_MS * 2) continue;
+    if (r.ok === true) out.pass++; else if (r.ok === false) out.fail++;
+    out.at = Math.max(out.at, num(r.at, 0));
+    if (id === 'aws-signup') out.aws = r.ok; if (id === 'google') out.google = r.ok;
+  }
+  return out;
+}
+const siteOk = (v, id) => !!(v.sites && v.sites[id] && v.sites[id].ok === true && now() - num(v.sites[id].at, 0) < TRUST_TTL_MS * 2);
+
+// ---- per-workspace exit preferences (1.5): filter, lock, remembered winners ----
+function prefsOf(wsId) {
+  const ws = hook.store && hook.store.getWorkspace(wsId);
+  if (!ws) return null;
+  if (!ws.exitPrefs || typeof ws.exitPrefs !== 'object') ws.exitPrefs = {};
+  const p = ws.exitPrefs;
+  p.filter = p.filter && typeof p.filter === 'object' ? p.filter : {};
+  p.siteWins = p.siteWins && typeof p.siteWins === 'object' ? p.siteWins : {};
+  p.locked = !!p.locked;
+  return p;
+}
+const lockedWs = (wsId) => { const p = prefsOf(wsId); return !!(p && p.locked); };
+const ccList = (s) => String(s || '').toUpperCase().split(/[\s,;]+/).filter(x => /^[A-Z]{2}$/.test(x));
+function matchFilter(v, f) {
+  if (!f) return true;
+  if (f.site && !siteOk(v, f.site)) return false;
+  const inc = ccList(f.countries), exc = ccList(f.exclude);
+  if (inc.length && !inc.includes(v.country)) return false;
+  if (exc.length && exc.includes(v.country)) return false;
+  if (f.kind === 'residential' && v.kind !== 'residential') return false;
+  if (f.kind === 'resmobile' && !(v.kind === 'residential' || v.kind === 'mobile')) return false;
+  if (f.kind === 'mobile' && v.kind !== 'mobile') return false;
+  if (f.maxMs && num(v.ewmaMs, 9999) > Number(f.maxMs)) return false;
+  return true;
+}
 const mitmHosts = new Set();   // hosts caught intercepting TLS: banned for the session
 const isMitm = (v) => !!((v.trust && v.trust.mitm) || mitmHosts.has(v.ip));
 
@@ -676,7 +774,7 @@ function mergeVerified(keep, fresh) {
     if (byKey.has(keyOf(v))) continue;
     byKey.set(keyOf(v), v);
   }
-  return [...byKey.values()].sort(byScore).slice(0, TARGET_VERIFIED + 12);
+  return [...byKey.values()].sort(byScore);   // capped by capVerified()
 }
 
 // ---- persistence ----
@@ -827,7 +925,7 @@ function regionPool(region) {
   return exact.length ? exact : all;
 }
 
-function pick(region, { exclude } = {}) {
+function pick(region, { exclude, wsId } = {}) {
   const used = usedExits();
   // 1.5: exclude the whole HOST, not just ip:port - lists carry the same
   // machine on many ports, and rotating "away" from a dead exit used to land
@@ -840,6 +938,15 @@ function pick(region, { exclude } = {}) {
   // a preferred assignment even when it is the only unused one
   const free = pool.filter(v => !used.has(keyOf(v)) && v.tier2 !== false);
   // 1.5: an unused exit that strict sites accept beats a faster one they refuse
+  // 1.5: the workspace's own filter first (site / countries / type / speed);
+  // with nothing matching, fall back to the general order so a workspace is
+  // never left without an exit
+  const f = wsId ? (prefsOf(wsId) || {}).filter : null;
+  if (f && Object.values(f).some(Boolean)) {
+    const fm = free.filter(v => matchFilter(v, f));
+    if (fm.length) return fm.filter(trusted)[0] || fm[0];
+    st.filterMiss = { wsId, at: now() };
+  }
   const freeTrusted = free.filter(trusted);
   return freeTrusted[0] || free[0] || pool[0] || null;    // prefer trusted+unused; share last-resort
 }
@@ -899,7 +1006,7 @@ async function assign(wsId, { region = 'any', force = false } = {}) {
     && st.verified.some(v => keyOf(v) === `${cur.host}:${cur.port}` && freshOk(v))) {
     return cur;
   }
-  const cand = pick(region);
+  const cand = pick(region, { wsId });
   if (!cand) throw new Error('No verified proxy in the pool right now - try Refresh');
   return applyExit(wsId, cand, region, { force: !!force });
 }
@@ -916,7 +1023,7 @@ async function rotate(wsId, { reload = true } = {}) {
   await ensurePool();
   const cur = ws.proxy && ws.proxy.enabled ? `${ws.proxy.host}:${ws.proxy.port}` : null;
   const region = (ws.proxy && ws.proxy.prefRegion) || 'any';
-  const cand = pick(region, { exclude: cur });
+  const cand = pick(region, { exclude: cur, wsId });
   if (!cand) throw new Error('No alternative exit in the pool right now');
   return applyExit(wsId, cand, region, { force: true, reload });   // rotate is an explicit user action
 }
@@ -930,10 +1037,106 @@ async function reportMitm(wsId) {
   if (!ws || !ws.proxy || !ws.proxy.enabled || ws.proxy.mode !== 'auto') return false;
   mitmHosts.add(ws.proxy.host);
   const cur = `${ws.proxy.host}:${ws.proxy.port}`;
-  const cand = pick((ws.proxy && ws.proxy.prefRegion) || 'any', { exclude: cur });
+  const cand = pick((ws.proxy && ws.proxy.prefRegion) || 'any', { exclude: cur, wsId });
   if (!cand) return false;
   await applyExit(wsId, cand, ws.proxy.prefRegion || 'any', { force: true, reload: true, why: 'mitm' });
   return true;
+}
+
+// ---- exit browser (1.5) ----
+function list({ limit = 80 } = {}) {
+  const usedBy = new Map();
+  for (const w of hook.store.state.workspaces) if (w.proxy && w.proxy.enabled) usedBy.set(`${w.proxy.host}:${w.proxy.port}`, w.num);
+  return [...st.verified].filter(v => !blockedCountry(v.country) && !isMitm(v)).sort(byScore).slice(0, limit).map(v => ({
+    key: keyOf(v), ip: v.ip, port: v.port, protocol: v.protocol, country: v.country || '', kind: v.kind || '',
+    ms: Math.round(num(v.ewmaMs, v.ms || 0)), fresh: freshOk(v), cooling: !freshOk(v),
+    upMin: Math.max(0, Math.round((num(v.lastOkAt, 0) - num(v.firstOkAt, num(v.lastOkAt, 0))) / 60000)),
+    sites: Object.fromEntries(Object.entries(v.sites || {}).map(([k, r]) => [k, r ? r.ok : null])),
+    score: scoreOf(v), usedBy: usedBy.get(keyOf(v)) || null
+  }));
+}
+function sites() { return testSites().map(x => ({ id: x.id, label: x.label, short: x.short || x.label.split('.')[0].slice(0, 9), custom: !!x.custom })); }
+function addSite(url) {
+  const site = screen.siteFromUrl(url);
+  if (!site) throw new Error('Not a web address');
+  const set = hook.store.state.settings;
+  const cur = Array.isArray(set.poolTestSites) ? set.poolTestSites : [];
+  if (!cur.some(u => (screen.siteFromUrl(u) || {}).id === site.id)) set.poolTestSites = [...cur, site.url].slice(-4);
+  hook.store.save();
+  return sites();
+}
+function removeSite(id) {
+  const set = hook.store.state.settings;
+  set.poolTestSites = (set.poolTestSites || []).filter(u => (screen.siteFromUrl(u) || {}).id !== id);
+  hook.store.save();
+  return sites();
+}
+function getPrefs(wsId) { const p = prefsOf(wsId); return p ? { filter: { ...p.filter }, locked: p.locked, siteWins: { ...p.siteWins } } : null; }
+function setPrefs(wsId, patch = {}) {
+  const p = prefsOf(wsId);
+  if (!p) throw new Error('no such workspace');
+  if (patch.filter && typeof patch.filter === 'object') {
+    const f = patch.filter;
+    p.filter = {
+      site: typeof f.site === 'string' ? f.site.slice(0, 80) : '',
+      countries: ccList(f.countries).join(','), exclude: ccList(f.exclude).join(','),
+      kind: ['residential', 'resmobile', 'mobile'].includes(f.kind) ? f.kind : '',
+      maxMs: Number(f.maxMs) > 0 ? Math.min(10000, Number(f.maxMs)) : 0
+    };
+  }
+  if (patch.locked != null) p.locked = !!patch.locked;
+  hook.store.save();
+  hook.send('state-changed', { reason: 'ws-proxy', wsId });
+  return getPrefs(wsId);
+}
+async function useExit(wsId, key) {
+  const v = st.verified.find(x => keyOf(x) === key);
+  if (!v) throw new Error('That exit is no longer in the pool');
+  const ws = hook.store.getWorkspace(wsId);
+  return applyExit(wsId, v, (ws && ws.proxy && ws.proxy.prefRegion) || 'any', { force: true, reload: true, why: 'manual' });
+}
+// "Find an exit for this site": test candidates against the site in the
+// background and switch only once one passes. Results are remembered per
+// exit (v.sites) and the winner per workspace + site (exitPrefs.siteWins),
+// so nothing is burned by rerolling.
+const finding = new Map();
+async function findFor(wsId, rawUrl, { max = 30 } = {}) {
+  const site = screen.siteFromUrl(rawUrl);
+  if (!site) throw new Error('Open a web page first');
+  if (finding.has(wsId)) return finding.get(wsId);
+  const job = (async () => {
+    const ua = require('./trust').CHROME_UA;
+    const p = prefsOf(wsId);
+    const ws = hook.store.getWorkspace(wsId);
+    const used = usedExits();
+    const cur = ws && ws.proxy && ws.proxy.enabled ? `${ws.proxy.host}:${ws.proxy.port}` : null;
+    const cands = st.verified.filter(v => freshOk(v) && !blockedCountry(v.country) && !isMitm(v) && v.tier2 !== false && (keyOf(v) === cur || !used.has(keyOf(v))));
+    const ordered = [];
+    const win = p && p.siteWins[site.id] && cands.find(v => keyOf(v) === p.siteWins[site.id]);
+    if (win) ordered.push(win);
+    ordered.push(...cands.filter(v => v !== win && siteOk(v, site.id)).sort(byScore));
+    ordered.push(...cands.filter(v => v !== win && !(v.sites && v.sites[site.id] && v.sites[site.id].ok === false && now() - num(v.sites[site.id].at, 0) < TRUST_TTL_MS) && !siteOk(v, site.id))
+      .sort((a, b) => (matchFilter(b, p && p.filter) - matchFilter(a, p && p.filter)) || byScore(a, b)));
+    const queue = ordered.slice(0, max);
+    let i = 0, tested = 0, found = null;
+    await Promise.all(Array.from({ length: 5 }, async (_x, k) => {
+      while (!found && i < queue.length) {
+        const v = queue[i++];
+        const r = await screen.testSite(`pool-find-${k}`, v, site, ua, 12000);
+        tested++;
+        v.sites = { ...(v.sites || {}), [site.id]: r };
+        v.trust = summarize(v);
+        if (r.mitm) mitmHosts.add(v.ip);
+        if (r.ok === true && !found) found = v;
+      }
+    }));
+    if (!found) return { ok: false, tested, site: site.id };
+    if (p) { p.siteWins[site.id] = keyOf(found); hook.store.save(); }
+    const saved = keyOf(found) === cur ? ws.proxy : await applyExit(wsId, found, (ws.proxy && ws.proxy.prefRegion) || 'any', { force: true, reload: true, why: 'site' });
+    return { ok: true, tested, site: site.id, exit: { host: found.ip, port: found.port, country: found.country, kind: found.kind }, proxy: saved, kept: keyOf(found) === cur };
+  })().finally(() => finding.delete(wsId));
+  finding.set(wsId, job);
+  return job;
 }
 
 // ---- real-page feedback (renderer reports load outcomes) ----
@@ -1039,16 +1242,20 @@ async function sweep() {
     }));
 
     // 3. re-validate a few stale entries (keeps the pool warm between refreshes)
-    const stale = st.verified.filter(v => !freshOk(v) && now() - num(v.lastFailAt, 0) > 60000).slice(0, REVALIDATE_PER_SWEEP);
-    for (const v of stale) {
-      const ms = await probe('pool-sup-0', v, getCheckUrl());
-      noteProbe(v, ms);
-    }
-    // drop long-dead weight
-    st.verified = st.verified.filter(v => freshOk(v) || now() - num(v.lastFailAt, 0) < 30 * 60 * 1000);
+    // 1.5: cooling exits (one failed / overdue probe) are re-checked in
+    // parallel and come back when they answer; only an exit that failed
+    // DEAD_FOR_GOOD probes in a row and has been silent for hours is forgotten
+    const stale = st.verified.filter(v => !freshOk(v) && now() - num(v.lastFailAt, 0) > 60000)
+      .sort((a, b) => num(b.lastOkAt, 0) - num(a.lastOkAt, 0)).slice(0, REVALIDATE_MAX);
+    let si = 0;
+    await Promise.all(Array.from({ length: KEEP_PARTITIONS }, async (_x, p) => {
+      while (si < stale.length) { const v = stale[si++]; noteProbe(v, await probe(`pool-keep-${p}`, v, getCheckUrl())); }
+    }));
+    st.verified = capVerified(st.verified.filter(v => !((v.failStreak || 0) >= DEAD_FOR_GOOD && now() - num(v.lastOkAt, 0) > 3 * 3600000)));
 
     // 4. decisions
     for (const { wsId, ws, v } of assigned) {
+      if (lockedWs(wsId) && !isMitm(v)) continue;   // 1.5: the owner locked this exit
       // page feedback decays one tick per sweep once it stops arriving
       if (now() - num(v.lastPageFailAt, 0) > 45000) v.pageFails = Math.max(0, (v.pageFails || 0) - 1);
       if (now() - num(v.lastPageOkAt, 0) > 45000) v.pageOks = Math.max(0, (v.pageOks || 0) - 1);
@@ -1066,7 +1273,7 @@ async function sweep() {
 
       const region = (ws.proxy && ws.proxy.prefRegion) || 'any';
       const curScore = scoreOf(v);
-      const best = pick(region, { exclude: keyOf(v) });
+      const best = pick(region, { exclude: keyOf(v), wsId });
       if (!best) continue;
       const bestScore = scoreOf(best);
       const shared = usedExits().has(keyOf(best));
@@ -1085,7 +1292,7 @@ async function sweep() {
   } catch { /* a sweep never breaks the app */ }
   finally {
     st.supervision.sweeping = false;
-    st.phase = 'idle';
+    if (!st.inflight) st.phase = 'idle';   // a refresh in flight owns the phase
     hook.send('pool-sweep', { phase: 'idle' });
   }
 }
@@ -1106,7 +1313,7 @@ async function swapExit(wsId, ws, oldEntry, cand, reason) {
     st.lastSwapAt[wsId] = now();
     st.supervision.rotations++;
     // the old exit is retired from the assignable pool until it proves itself
-    oldEntry.failStreak = Math.max(oldEntry.failStreak || 0, DEAD_AFTER_STREAK);
+    if (reason !== 'upgrade') oldEntry.failStreak = Math.max(oldEntry.failStreak || 0, DEAD_AFTER_STREAK);
     hook.send('pool-rotation', {
       wsId, reason,
       old: { host: oldEntry.ip, port: oldEntry.port, country: oldEntry.country || '', latencyMs: Math.round(num(oldEntry.ewmaMs, oldEntry.ms || 0)) },
@@ -1128,6 +1335,7 @@ async function healInner(wsId) {
   if (OFF()) return { rotated: false };
   const ws = hook.store.getWorkspace(wsId);
   if (!ws || !ws.proxy || !ws.proxy.enabled || ws.proxy.mode !== 'auto') return { rotated: false };
+  if (lockedWs(wsId)) return { rotated: false, locked: true };
   const l = healLog.get(wsId) || { t: 0, n: 0 };
   const t = now();
   if (t - l.t > 10 * 60 * 1000) l.n = 0;         // window reset
@@ -1183,10 +1391,12 @@ function status() {
   const fresh = st.verified.filter(freshOk);
   const best = [...fresh].sort(byScore)[0] || st.verified[0];
   return {
-    phase: st.phase, fetchedAt: st.fetchedAt, ageSec: st.fetchedAt ? Math.round((now() - st.fetchedAt) / 1000) : null,
+    phase: st.phase, checking: st.inflight ? (st.checking || 0) : 0, fetchedAt: st.fetchedAt, ageSec: st.fetchedAt ? Math.round((now() - st.fetchedAt) / 1000) : null,
     candidates: st.candidates.length, verified: st.verified.length, usable: fresh.length,
     weak: fresh.filter(v => v.tier2 === false).length,
     trusted: fresh.filter(trusted).length,
+    target: envNum('PH_POOL_TARGET', POOL_TARGET), cooling: st.verified.length - fresh.length,
+    kinds: { residential: fresh.filter(v => v.kind === 'residential').length, mobile: fresh.filter(v => v.kind === 'mobile').length, datacenter: fresh.filter(v => v.kind === 'datacenter').length },
     refused: fresh.filter(v => v.trust && v.trust.fail).length,
     screen: st.lastScreen || null, lastRefresh: st.lastRefresh || null,
     sourceYield: Object.fromEntries(Object.entries(st.srcStats).map(([k, s]) => [k, { tried: Math.round(s.tried), alive: Math.round(s.alive), trusted: Math.round(s.trusted) }])),
@@ -1224,6 +1434,7 @@ function getBypass() { return process.env.PH_POOL_BYPASS || '<local>'; }
 
 let timer = null;
 let superviseTimer = null;
+let topUpTimer = null;
 function init() {
   if (process.env.PH_POOL_OFF) return;      // tests that must not touch the network
   loadCache();
@@ -1232,6 +1443,7 @@ function init() {
   const wantAuto = anyAuto || (hook.store && hook.store.state.settings && hook.store.state.settings.poolAutoNewWorkspaces);
   if (wantAuto && (st.verified.filter(freshOk).length < 4 || now() - st.fetchedAt > STALE_AFTER_MS)) refresh().catch(() => { });
   if (!timer) { timer = setInterval(() => { refresh().catch(() => { }); }, REFRESH_EVERY_MS); timer.unref?.(); }
+  if (!topUpTimer) { topUpTimer = setInterval(() => { topUp().catch(() => { }); }, TOPUP_EVERY_MS); topUpTimer.unref?.(); }
   // the supervisor: continuous exit monitoring + seamless failover
   if (!superviseTimer) {
     const every = envMs('PH_POOL_SUPERVISE_MS', SUPERVISE_EVERY_MS);
@@ -1271,4 +1483,4 @@ async function migrate() {
   return n;
 }
 
-module.exports = { reportMitm, noteActivity, blockedCountry, DEFAULT_BLOCKED, init, bind, refresh, status, assign, rotate, heal, bulk, regions, migrate, notePage, sweep, sweepNow: sweep, exitDupes, exitHealth, _st: st, onNetworkChurn };
+module.exports = { list, sites, addSite, removeSite, getPrefs, setPrefs, useExit, findFor, topUp, reportMitm, noteActivity, blockedCountry, DEFAULT_BLOCKED, init, bind, refresh, status, assign, rotate, heal, bulk, regions, migrate, notePage, sweep, sweepNow: sweep, exitDupes, exitHealth, _st: st, onNetworkChurn };
