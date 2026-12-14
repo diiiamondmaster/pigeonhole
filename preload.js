@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('pigeonhole', {
     setProxy: (wsId, cfg) => invoke('ph:ws-set-proxy', wsId, cfg),
     setProxyMode: (wsId, mode, region) => invoke('ph:ws-proxy-mode', wsId, mode, region),
     setUserAgent: (wsId, ua) => invoke('ph:ws-set-useragent', wsId, ua),
+    setMobile: (wsId, on) => invoke('ph:ws-set-mobile', wsId, on),
     testProxy: (wsId, url) => invoke('ph:ws-test-proxy', wsId, url),
     clearData: (wsId) => invoke('ph:ws-clear-data', wsId),
     setGroup: (wsId, group) => invoke('ph:ws-set-group', wsId, group)
@@ -104,6 +105,8 @@ contextBridge.exposeInMainWorld('pigeonhole', {
   },
   vault: {
     setIdentity: (wsId, identity) => invoke('ph:vault-set-identity', wsId, identity),
+    setActive: (wsId, slot) => invoke('ph:vault-set-active', wsId, slot),
+    removeLinked: (wsId) => invoke('ph:vault-remove-linked', wsId),
     updateIdentity: (wsId, patch) => invoke('ph:vault-update-identity', wsId, patch),
     accounts: (wsId) => invoke('ph:vault-accounts', wsId),
     addAccount: (wsId, acct) => invoke('ph:vault-add-account', wsId, acct),

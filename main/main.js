@@ -47,7 +47,7 @@ const permissions = require('./permissions');
 trust.setResolver((wsId) => {
   const w = (wsId && store.getWorkspace(wsId)) || {};
   const p = w.proxy && w.proxy.enabled ? w.proxy : null;
-  return { userAgent: w.userAgent || '', timezone: (p && p.timezone) || w.timezone || '' };
+  return { userAgent: w.userAgent || '', timezone: (p && p.timezone) || w.timezone || '', mobile: !!w.mobile };
 });
 const IS_DEV = !!process.env.PH_DEV || !!process.argv.includes('--dev');
 // test hatch (E2E only): software rendering without the GPU process - two

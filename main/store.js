@@ -194,6 +194,7 @@ class Store {
       quickLinks: [],
       proxy: null,       // {enabled,scheme,host,port,username,password(secret),bypass}
       userAgent: '',     // optional per-workspace User-Agent override ('' = default identity)
+      mobile: false,     // 1.5: present as a phone (Android Chrome) to sites
       group: null,       // sidebar group label (beta.7)
       createdAt: Date.now(),
       updatedAt: Date.now()   // sync clock: mutations bump this (LWW per workspace)
@@ -311,16 +312,29 @@ class Store {
   }
 
   // ---------- vault ----------
-  setIdentity(wsId, { email, password, displayName = '', provider = '' }) {
+  // Dual identities (1.5): a workspace identity can carry a second, LINKED
+  // mailbox ("front" + "back": e.g. a Proton address used where Atomic Mail
+  // is refused). ws.identity holds the primary at top level plus
+  // {linked, active}. Everything that reads the sanitized identity (autofill,
+  // offer bar, chip, vault) automatically follows the ACTIVE one.
+  setIdentity(wsId, { email, password, displayName = '', provider = '', slot = 'primary' }) {
     const ws = this.getWorkspace(wsId);
     if (!ws) return null;
-    ws.identity = {
+    const rec = {
       email: String(email || '').trim(),
       password: this.encryptSecret(password),
       displayName: String(displayName || '').trim(),
-      provider: String(provider || ''),
-      createdAt: ws.identity?.createdAt || Date.now()
+      provider: String(provider || '')
     };
+    if (slot === 'linked' && ws.identity) {
+      ws.identity.linked = { ...rec, createdAt: ws.identity.linked?.createdAt || Date.now() };
+      ws.identity.active = 'linked';
+      this.touchWs(wsId);
+      this.save();
+      return this.sanitizeIdentity(ws.identity);
+    }
+    const linked = ws.identity?.linked || null;
+    ws.identity = { ...rec, createdAt: ws.identity?.createdAt || Date.now(), linked, active: linked && ws.identity?.active === 'linked' ? 'linked' : 'primary' };
     if (!ws.name || /^Workspace \d+$/.test(ws.name)) {
       ws.name = String(email || `Workspace ${ws.num}`).split('@')[0];
     }
@@ -329,30 +343,59 @@ class Store {
     return this.sanitizeIdentity(ws.identity);
   }
 
+  _identitySlot(ws, slot) {
+    if (!ws || !ws.identity) return null;
+    const want = slot || ws.identity.active;
+    return want === 'linked' && ws.identity.linked ? ws.identity.linked : ws.identity;
+  }
+
   updateIdentity(wsId, patch) {
     const ws = this.getWorkspace(wsId);
     if (!ws || !ws.identity) return null;
+    const rec = this._identitySlot(ws, patch.slot);
+    const isPrimary = rec === ws.identity;
     if (typeof patch.email === 'string' && patch.email.trim()) {
-      ws.identity.email = patch.email.trim();
-      if (/^Workspace \d+$/.test(ws.name)) ws.name = patch.email.split('@')[0];
+      rec.email = patch.email.trim();
+      if (isPrimary && /^Workspace \d+$/.test(ws.name)) ws.name = patch.email.split('@')[0];
     }
-    if (typeof patch.displayName === 'string') ws.identity.displayName = patch.displayName.trim();
-    if (typeof patch.provider === 'string') ws.identity.provider = patch.provider;
-    if (typeof patch.password === 'string' && patch.password) ws.identity.password = this.encryptSecret(patch.password);
+    if (typeof patch.displayName === 'string') rec.displayName = patch.displayName.trim();
+    if (typeof patch.provider === 'string') rec.provider = patch.provider;
+    if (typeof patch.password === 'string' && patch.password) rec.password = this.encryptSecret(patch.password);
     this.touchWs(wsId);
     this.save();
     return this.sanitizeIdentity(ws.identity);
   }
 
+  setActiveIdentity(wsId, slot) {
+    const ws = this.getWorkspace(wsId);
+    if (!ws || !ws.identity) return null;
+    ws.identity.active = slot === 'linked' && ws.identity.linked ? 'linked' : 'primary';
+    this.save();
+    return this.sanitizeIdentity(ws.identity);
+  }
+
+  removeLinkedIdentity(wsId) {
+    const ws = this.getWorkspace(wsId);
+    if (!ws || !ws.identity) return null;
+    ws.identity.linked = null;
+    ws.identity.active = 'primary';
+    this.touchWs(wsId);
+    this.save();
+    return this.sanitizeIdentity(ws.identity);
+  }
+
+  // which: 'active' | 'primary' | 'linked'
+  identitySecret(ws, which = 'active') {
+    const rec = which === 'primary' ? ws?.identity : this._identitySlot(ws, which === 'linked' ? 'linked' : null);
+    if (which === 'linked' && !(ws?.identity?.linked)) return null;
+    return this.decryptSecret(rec?.password);
+  }
+
   sanitizeIdentity(identity) {
     if (!identity) return null;
-    return {
-      email: identity.email,
-      displayName: identity.displayName,
-      provider: identity.provider,
-      createdAt: identity.createdAt,
-      hasPassword: !!identity.password
-    };
+    const one = (r) => r ? { email: r.email, displayName: r.displayName, provider: r.provider, createdAt: r.createdAt, hasPassword: !!r.password } : null;
+    const act = identity.active === 'linked' && identity.linked ? identity.linked : identity;
+    return { ...one(act), active: act === identity ? 'primary' : 'linked', primary: one(identity), linked: one(identity.linked) };
   }
 
   upsertAccount(wsId, { origin, email, password, title = '' }) {
@@ -530,6 +573,7 @@ class Store {
         quickLinks: w.quickLinks || [],
         proxy: this.sanitizeProxy(w.proxy),
         userAgent: typeof w.userAgent === 'string' ? w.userAgent : '',
+        mobile: !!w.mobile,
         group: w.group || null,
         updatedAt: w.updatedAt || w.createdAt || 0,
         createdAt: w.createdAt

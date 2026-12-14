@@ -178,7 +178,7 @@ export function mountWorkspace(wsId) {
   if (containers.has(wsId)) return containers.get(wsId);
   const views = new Map();
   const root = el('div', {
-    class: `ws-view ${S.getActiveWsId() === wsId ? 'active' : ''}`,
+    class: `ws-view ${S.getActiveWsId() === wsId ? 'active' : ''} ${S.ws(wsId)?.mobile ? 'mobile' : ''}`,
     'data-ws': wsId
   });
   qs('#wsViews').append(root);

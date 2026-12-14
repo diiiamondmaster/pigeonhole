@@ -491,15 +491,43 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     if (!id || typeof id.email !== 'string' || !id.email.includes('@')) throw bad('email required');
     return store.setIdentity(wsId, {
       email: str(id.email, 200), password: typeof id.password === 'string' ? id.password.slice(0, 256) : '',
-      displayName: str(id.displayName, 80), provider: str(id.provider, 60)
+      displayName: str(id.displayName, 80), provider: str(id.provider, 60),
+      slot: id.slot === 'linked' ? 'linked' : 'primary'
     });
+  });
+
+  ipcMain.handle('ph:vault-set-active', (_e, wsId, slot) => {
+    if (!WS_ID.test(wsId || '')) throw bad('bad id');
+    const r = store.setActiveIdentity(wsId, slot === 'linked' ? 'linked' : 'primary');
+    send('state-changed', { reason: 'ws-identity', wsId });
+    return r;
+  });
+  ipcMain.handle('ph:vault-remove-linked', (_e, wsId) => {
+    if (!WS_ID.test(wsId || '')) throw bad('bad id');
+    const r = store.removeLinkedIdentity(wsId);
+    send('state-changed', { reason: 'ws-identity', wsId });
+    return r;
+  });
+
+  // 1.5 mobile mode: the workspace presents itself as Android Chrome
+  ipcMain.handle('ph:ws-set-mobile', (_e, wsId, on) => {
+    if (!WS_ID.test(wsId || '')) throw bad('bad id');
+    const ws = store.getWorkspace(wsId);
+    if (!ws) throw bad('no such workspace');
+    ws.mobile = !!on;
+    store.save();
+    try { require('./trust').refreshWorkspace(wsId); } catch { }
+    send('state-changed', { reason: 'ws-mobile', wsId });
+    send('ua-applied', { wsId });
+    return ws.mobile;
   });
 
   ipcMain.handle('ph:vault-update-identity', (_e, wsId, patch) => {
     if (!WS_ID.test(wsId || '')) throw bad('bad id');
     return store.updateIdentity(wsId, {
       email: str(patch?.email, 200), displayName: str(patch?.displayName, 80),
-      provider: str(patch?.provider, 60), password: typeof patch?.password === 'string' ? patch.password.slice(0, 256) : undefined
+      provider: str(patch?.provider, 60), password: typeof patch?.password === 'string' ? patch.password.slice(0, 256) : undefined,
+      slot: patch?.slot === 'linked' ? 'linked' : (patch?.slot === 'primary' ? 'primary' : undefined)
     });
   });
 
@@ -528,7 +556,9 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     if (!WS_ID.test(wsId || '')) throw bad('bad id');
     const ws = store.getWorkspace(wsId);
     if (!ws) throw bad('no such workspace');
-    if (which === 'identity') return store.decryptSecret(ws.identity?.password);
+    if (which === 'identity') return store.identitySecret(ws, 'active');
+    if (which === 'identity-primary') return store.identitySecret(ws, 'primary');
+    if (which === 'identity-linked') return store.identitySecret(ws, 'linked');
     if (which === 'shared') return store.getSharedPassword();
     if (which === 'account' && ref && isHttpUrl(ref.origin)) {
       const a = ws.accounts.find(a => a.origin === String(ref.origin).replace(/\/+$/, '') && a.email === ref.email);
@@ -548,7 +578,8 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
       workspaces: targets.map(w => ({
         name: w.name, identity: w.identity ? {
           email: w.identity.email, password: store.decryptSecret(w.identity.password) || '',
-          displayName: w.identity.displayName, provider: w.identity.provider
+          displayName: w.identity.displayName, provider: w.identity.provider,
+          linked: w.identity.linked ? { email: w.identity.linked.email, password: store.decryptSecret(w.identity.linked.password) || '', displayName: w.identity.linked.displayName, provider: w.identity.linked.provider } : null
         } : null,
         accounts: w.accounts.map(a => ({ origin: a.origin, email: a.email, password: store.decryptSecret(a.password) || '', title: a.title }))
       }))

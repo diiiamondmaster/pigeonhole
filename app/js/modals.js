@@ -872,6 +872,19 @@ export async function wsSettingsModal(wsId, opts = {}) {
       uaReset,
       el('span', { class: 'hint', style: { margin: '0' }, text: 'Applies on Save - the open tab reloads so the new identity is sent immediately.' })));
 
+  // ---------- 1.5 mobile mode ----------
+  const mobBox = el('input', { type: 'checkbox' });
+  mobBox.checked = !!w.mobile;
+  mobBox.addEventListener('change', async () => {
+    await PH().workspaces.setMobile(w.id, mobBox.checked);
+    await S.refresh(); bus.emit('chrome-updated');
+    try { Tabs.reload(w.id); } catch { }
+    toast({ title: mobBox.checked ? `Workspace ${w.num} now presents as a phone` : `Workspace ${w.num} is back to desktop`, sub: mobBox.checked ? 'Android Chrome identity, mobile client hints, phone-sized touch screen. The open tab reloaded.' : 'The open tab reloaded with the desktop identity.', type: 'success', ic: 'check', timeout: 5000 });
+  });
+  const mobileSection = section('Device',
+    el('label', { class: 'row', style: { gap: '8px', alignItems: 'center', cursor: 'pointer', fontSize: '12.5px', fontWeight: 550 } }, mobBox, el('span', { text: 'Mobile mode - present this workspace as a phone' })),
+    el('div', { style: { fontSize: '11px', color: 'var(--text-faint)', marginTop: '6px' }, text: 'The opposite of Chrome\u2019s \u201cDesktop site\u201d switch: sites see Android Chrome (user agent, client hints, touch, a phone-sized screen). Some sites are simply easier from a phone - sign-ups included. Applies immediately; the open tab reloads.' }));
+
   // ---------- mail backup files captured for this workspace ----------
   const fmtBytes = (b) => b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : (b >= 1024 ? Math.round(b / 1024) + ' KB' : b + ' B');
   const backupsSection = section('Mail backup files',
@@ -920,6 +933,7 @@ export async function wsSettingsModal(wsId, opts = {}) {
         `Shown in the sidebar tooltip and the top bar. Default: “Workspace ${w.num}”${w.identity ? ` - currently named after ${w.identity.email}` : ''}.`),
       section('Tile colour', colorDots),
       netSection,
+      mobileSection,
       uaSection,
       backupsSection,
       section('Danger zone',

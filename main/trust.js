@@ -122,13 +122,25 @@ function setResolver(fn) { if (typeof fn === 'function') resolveWs = fn; }
 
 const guarded = new WeakMap();   // wc -> { send, apply }
 
+// Mobile mode (1.5): Android Chrome, the way a phone presents itself - the
+// reduced Android UA ("Linux; Android 10; K" is what real Chrome sends since
+// UA reduction), mobile client hints, a phone-sized touch viewport. The
+// same idea as Chrome's "Desktop site" switch, in the other direction.
+const MOBILE_UA = `Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MAJOR}.0.0.0 Mobile Safari/537.36`;
+const MOBILE_METRICS = { width: 412, height: 915, deviceScaleFactor: 2.625, mobile: true, screenWidth: 412, screenHeight: 915 };
+function mobileMetadata() {
+  const m = metadataFrom(baseMeta);
+  return { ...m, platform: 'Android', platformVersion: '14.0.0', architecture: '', bitness: '', model: 'Pixel 8', mobile: true, wow64: false, formFactors: ['Mobile'] };
+}
+
 function overrideFor(wsId) {
   const ws = resolveWs(wsId) || {};
   const custom = typeof ws.userAgent === 'string' && ws.userAgent.trim();
-  if (custom) return { ua: { userAgent: custom }, tz: ws.timezone || '' };
+  if (custom) return { ua: { userAgent: custom }, tz: ws.timezone || '', mobile: false };
+  if (ws.mobile) return { ua: { userAgent: MOBILE_UA, platform: 'Linux armv81', userAgentMetadata: mobileMetadata() }, tz: ws.timezone || '', mobile: true };
   return {
     ua: { userAgent: CHROME_UA, platform: NAV_PLATFORM, userAgentMetadata: metadataFrom(baseMeta) },
-    tz: ws.timezone || ''
+    tz: ws.timezone || '', mobile: false
   };
 }
 
@@ -141,6 +153,15 @@ async function applyTo(send, sessionId, kind, wsId) {
     tries.push(send('Emulation.setUserAgentOverride', o.ua, sessionId));
     tries.push(send('Page.addScriptToEvaluateOnNewDocument', { source: CHROME_SHIM, runImmediately: true }, sessionId));
     tries.push(send('Emulation.setTimezoneOverride', { timezoneId: o.tz || '' }, sessionId));
+    if (o.mobile) {
+      if (!sessionId) tries.push(send('Emulation.setDeviceMetricsOverride', MOBILE_METRICS, sessionId));   // top page only - an iframe keeps its own box
+      tries.push(send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }, sessionId));
+      tries.push(send('Emulation.setEmitTouchEventsForMouse', { enabled: true, configuration: 'mobile' }, sessionId));
+    } else if (kind === 'page' && !sessionId) {
+      tries.push(send('Emulation.clearDeviceMetricsOverride', {}, sessionId));
+      tries.push(send('Emulation.setTouchEmulationEnabled', { enabled: false }, sessionId));
+      tries.push(send('Emulation.setEmitTouchEventsForMouse', { enabled: false }, sessionId));
+    }
     tries.push(send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, sessionId));
   }
   await Promise.allSettled(tries);
@@ -172,6 +193,15 @@ function guard(wc, wsId) {
 
   if (!baseMeta && !loadMeta.done) { loadMeta.done = true; loadMeta(); }
   applyTo(send, undefined, 'page', wsId).catch(() => { });
+  // belt and braces: re-assert the identity on every new main-frame document
+  // (another DevTools client detaching can reset parts of the override)
+  wc.on('did-start-navigation', (d) => {
+    try {
+      const main = !!(d && d.isMainFrame);
+      const same = !!(d && d.isSameDocument);
+      if (main && !same && guarded.get(wc) === entry) applyTo(send, undefined, 'page', wsId).catch(() => { });
+    } catch { }
+  });
 }
 
 // Learn the engine's real high-entropy values from the chrome window (never

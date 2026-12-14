@@ -1203,3 +1203,26 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .exit-row.cooling { opacity: .55; }
 .exit-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .exit-row .btn-sm { padding: 2px 8px; }
+
+/* 1.5 dual identity badge: two stacked provider cards, the one in use in front */
+.id-duo { position: relative; display: inline-block; width: 25px; height: 22px; flex: none; margin-right: 2px; }
+.id-duo:not(.solo) { cursor: pointer; }
+.id-duo.solo { width: 18px; }
+.duo-card { position: absolute; width: 17px; height: 17px; border-radius: 5px; font: 700 10px/17px var(--font); text-align: center; color: #fff;
+  background: linear-gradient(145deg, hsl(var(--ph) 62% 52%), hsl(var(--ph) 58% 36%)); box-shadow: 0 0 0 1.5px var(--surface-1, #15171a), 0 1px 3px rgba(0,0,0,.35);
+  transition: transform .22s ease, opacity .22s ease; }
+.id-duo .front { left: 0; bottom: 0; z-index: 2; }
+.id-duo .back { right: 0; top: 0; opacity: .5; transform: scale(.86); }
+.id-duo:not(.solo):hover .back { opacity: .85; transform: translate(1px, -1px) scale(.9); }
+.id-duo.flip .front { transform: translate(7px, -5px) scale(.86); opacity: .5; }
+.id-duo.flip .back { transform: translate(-7px, 5px); opacity: 1; z-index: 3; }
+.id-duo.lg { width: 42px; height: 36px; }
+.id-duo.lg.solo { width: 28px; }
+.id-duo.lg .duo-card { width: 27px; height: 27px; line-height: 27px; font-size: 14px; border-radius: 8px; }
+.duo-card.solo-card { position: static; display: inline-block; flex: none; width: 24px; height: 24px; line-height: 24px; font-size: 12px; border-radius: 7px; }
+.vault-slot { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px; margin-top: 8px; }
+.vault-slot.active { border-color: var(--accent-line); background: var(--accent-dim); }
+.mobile-chip { display: inline-flex; align-items: center; color: var(--accent); margin: 0 4px; }
+/* 1.5 mobile mode: phone-width frame, centred */
+.ws-view.mobile { background: var(--surface-0, #0d0f12); }
+.ws-view.mobile webview { width: 412px; max-width: 100%; margin: 0 auto; box-shadow: 0 0 0 1px var(--border-strong), 0 10px 40px rgba(0,0,0,.45); }

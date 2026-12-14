@@ -70,6 +70,7 @@ function unseal(buf, passphrase, { any = false } = {}) {
 function wsSecrets(ws) {
   return {
     identityPassword: store.decryptSecret(ws.identity && ws.identity.password) || null,
+    identityLinkedPassword: store.decryptSecret(ws.identity && ws.identity.linked && ws.identity.linked.password) || null,
     proxyPassword: store.decryptSecret(ws.proxy && ws.proxy.password) || null,
     accounts: (ws.accounts || []).map(a => ({ origin: a.origin, email: a.email, password: store.decryptSecret(a.password) || null }))
   };
@@ -93,6 +94,7 @@ function wsBundle(ws, { withBackups = true } = {}) {
   // the identity/account password boxes are machine-bound; strip them, the
   // plaintext travels under the bundle's own seal instead
   if (out.identity) out.identity.password = null;
+  if (out.identity && out.identity.linked) out.identity.linked = { ...out.identity.linked, password: null };
   for (const a of out.accounts) a.password = null;
   if (out.proxy) out.proxy.password = null;
   if (withBackups) {
@@ -150,7 +152,8 @@ function adoptWorkspace(bws) {
   ws.updatedAt = bws.updatedAt || Date.now();
   ws.quickLinks = Array.isArray(bws.quickLinks) ? bws.quickLinks.slice(0, 40) : [];
   ws.identity = bws.identity && bws.identity.email
-    ? { ...bws.identity, password: sec.identityPassword != null ? store.encryptSecret(sec.identityPassword) : null }
+    ? { ...bws.identity, password: sec.identityPassword != null ? store.encryptSecret(sec.identityPassword) : null,
+        linked: bws.identity.linked && bws.identity.linked.email ? { ...bws.identity.linked, password: sec.identityLinkedPassword != null ? store.encryptSecret(sec.identityLinkedPassword) : null } : null }
     : (bws.identity === null ? null : ws.identity);
   ws.accounts = Array.isArray(bws.accounts)
     ? bws.accounts.map(a => {
