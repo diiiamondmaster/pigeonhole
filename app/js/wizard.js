@@ -51,7 +51,7 @@ export function nextNumberFor(base) {
   const re = new RegExp('^' + base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\d+)$');
   let max = 0, found = false;
   for (const w of S.workspaces()) {
-    const local = (w.identity?.email || '').split('@')[0];
+    const local = (w.identity?.primary?.email || w.identity?.email || '').split('@')[0];
     const m = local && local.match(re);
     if (m) { found = true; max = Math.max(max, parseInt(m[1], 10)); }
   }
@@ -106,6 +106,12 @@ function session() {
 function emailPreview(s) {
   const d = s.draft;
   const prov = providerById(s.providerId);
+  // linked mode: the suggested address follows the chosen provider's
+  // separator until the user edits it
+  if (s.linked && d.mode === 'custom' && d.customLocal === d.linkedAuto) {
+    const v = linkedLocalFor(S.ws(s.wsId), prov);
+    d.customLocal = v; d.linkedAuto = v;
+  }
   const domain = d.domain || prov?.domains?.[0] || 'example.com';
   let local = '';
   if (s.mode === 'existing') return d.existingEmail || '';
@@ -127,8 +133,8 @@ function renderPanel() {
   panel.replaceChildren(
     el('div', { class: 'panel-head' },
       el('div', { class: 'grow' },
-        el('h2', { text: 'Email setup' }),
-        el('div', { class: 'sub', text: w ? `Workspace ${w.num} · ${w.name}` : 'New workspace' })),
+        el('h2', { text: s.linked ? 'Linked email' : 'Email setup' }),
+        el('div', { class: 'sub', text: s.linked && w && w.identity ? `Second mailbox for ${(w.identity.primary || w.identity).email}` : (w ? `Workspace ${w.num} · ${w.name}` : 'New workspace') })),
       el('button', { class: 'icon-btn sm', html: icon('close', 15), title: 'Close (you can resume later)', onclick: closeWizard })
     ),
     stepsBar(s),
@@ -457,8 +463,21 @@ function stepCreate(s) {
       'Solve the CAPTCHA and submit', `Human check: ${prov?.humanCheck || 'unknown'}. Pigeonhole never touches CAPTCHAs.`),
   ];
 
+  // 1.5: everything the form needs, one click to copy - for forms autofill
+  // cannot reach (protected widgets, iframes) or when you prefer to paste
+  const email = emailPreview(s);
+  const copyRow = (label, value, mono = true, secret = false) => el('div', { class: 'wz-copy-row' },
+    el('span', { class: 'wz-copy-label', text: label }),
+    el('span', { class: 'wz-copy-val' + (mono ? ' mono' : ''), text: secret ? '\u2022'.repeat(12) : value }),
+    el('button', { class: 'btn btn-sm', html: icon('copy', 12), title: 'Copy ' + label.toLowerCase(), onclick: async () => { await copyText(secret ? await currentPassword(s) : value, label + ' copied'); } }));
+  const copyBox = el('div', { class: 'wz-copy' },
+    copyRow('Username', email.split('@')[0] || ''),
+    copyRow('Full address', email),
+    copyRow('Password', '', true, true),
+    s.draft.extras ? copyRow('Name', `${s.draft.extras.first} ${s.draft.extras.last}`, false) : null);
   return el('div', {},
     el('div', { class: 'hint', style: { marginBottom: '10px' }, text: 'Pigeonhole watches this tab and fills every field it can as the form appears; the CAPTCHA and the final click are yours.' }),
+    copyBox,
     el('ul', { class: 'checklist' }, items),
     el('div', { class: 'row', style: { marginTop: '12px', flexWrap: 'wrap', gap: '8px' } },
       el('button', { class: 'btn btn-sm', html: icon('wand', 13) + ' Fill again', onclick: () => runFill(s, true) }),
@@ -529,7 +548,7 @@ async function saveIdentity(s) {
   }
   const password = d.pwFinal || await currentPassword(s);
   const displayName = (d.displayName ?? (d.extras ? `${d.extras.first} ${d.extras.last}` : '')).trim();
-  await PH().vault.setIdentity(s.wsId, { email: finalEmail, password, displayName, provider: s.providerName || 'Existing' });
+  await PH().vault.setIdentity(s.wsId, { email: finalEmail, password, displayName, provider: s.providerName || 'Existing', slot: s.linked ? 'linked' : 'primary' });
   await S.refresh();
   bus.emit('chrome-updated');
   s.step = 'done';
@@ -645,6 +664,41 @@ async function runFill(s, manual) {
       ic: 'wand', type: 'info', timeout: 4200
     });
   }
+}
+
+// 1.5 dual identities: a second mailbox linked to the workspace identity.
+// Address = primary handle + provider tag + the primary's number:
+// fox001@atomicmail.io -> fox-atomic001@proton.me (the provider's own
+// separator, so a "-"-less provider gets "fox.atomic001"). A handle that is
+// taken on the bare form is much less likely to be taken with the tag.
+export function linkedLocalFor(w, prov) {
+  const primary = (w && w.identity && (w.identity.primary || w.identity)) || null;
+  const local = String(primary && primary.email || '').split('@')[0] || 'me';
+  const sep = prov && typeof prov.sep === 'string' ? prov.sep : '-';
+  const tag = providerTag(primary);
+  const m = /^(.*?)(\d+)$/.exec(local);
+  return (m ? `${m[1]}${sep}${tag}${m[2]}` : `${local}${sep}${tag}`).toLowerCase();
+}
+function providerTag(rec) {
+  const dom = String(rec && rec.email || '').split('@')[1] || '';
+  const p = PROVIDERS.find(x => (x.domains || []).some(d => dom === d || dom.endsWith('.' + d)));
+  return p ? p.id : ((dom.split('.')[0] || 'mail').replace(/[^a-z0-9]/gi, '') || 'mail');
+}
+export function openLinkedWizard(wsId, providerId = 'proton') {
+  sessions.delete(wsId);
+  openWizard(wsId);
+  const s = sessions.get(wsId);
+  if (!s) return;
+  const prov = providerById(providerId);
+  s.linked = true; s.mode = 'guided'; s.providerId = providerId;
+  s.draft.domain = prov?.domains?.[0] || '';
+  s.draft.mode = 'custom';
+  s.draft.customLocal = s.draft.linkedAuto = linkedLocalFor(S.ws(wsId), prov);
+  // same person, second mailbox: keep the primary's name for the forms
+  const pn = String(((S.ws(wsId) || {}).identity || {}).displayName || '').trim();
+  if (pn && s.draft.extras) { const [f, ...l] = pn.split(/\s+/); s.draft.extras.first = f; s.draft.extras.last = l.join(' ') || s.draft.extras.last; s.draft.displayName = pn; }
+  s.step = 'provider';
+  renderPanel();
 }
 
 export function openWizardAt(wsId, step, mode = 'guided', providerId = 'atomic') {

@@ -78,5 +78,11 @@ fs.copyFileSync(appAsar, path.join(win, 'resources', 'app.asar'));
 //    ~340MB; the dist is mostly already-compressed chromium bits)
 const outZip = path.join(outDir, ZIP_NAME);
 fs.rmSync(outZip, { force: true });
-execFileSync('zip', ['-q', '-r', '-9', outZip, '.'], { cwd: win, stdio: 'inherit' });
+try {
+  execFileSync('zip', ['-q', '-r', '-9', outZip, '.'], { cwd: win, stdio: 'inherit' });
+} catch (e) {
+  if (e.code !== 'ENOENT') throw e;
+  // no zip binary (the agent sandbox): python's zipfile writes the same layout
+  execFileSync('python3', ['-c', 'import zipfile,os,sys\nwith zipfile.ZipFile(sys.argv[1],"w",zipfile.ZIP_DEFLATED,compresslevel=9) as z:\n for r,_,fs in os.walk("."):\n  for f in fs:\n   p=os.path.join(r,f); z.write(p,os.path.relpath(p,"."))', outZip], { cwd: win, stdio: 'inherit' });
+}
 console.log('built', outZip, Math.round(fs.statSync(outZip).size / 1e6) + ' MB');

@@ -1,5 +1,181 @@
 # Changelog
 
+## 1.5.1-beta.1 - 2026-12-14 (beta channel)
+
+**Fixes the updater skipping beta.10 and beta.11, and makes Tailscale exits manageable.**
+
+### Updater
+GitHub lists releases with their tags sorted as text, so `v1.5.0-beta.11` and `beta.10` landed *below* `beta.9` - and the beta updater simply took the first release in the list. Every install stayed on beta.9 even though beta.10 and beta.11 were published. The updater now picks the **highest version** across the last 50 releases. (This release is numbered 1.5.1 so that installs with the old updater find it too.) Includes everything from beta.10 (tracking-tag removal, HTTPS-only on pool exits, third-party cookie blocking) and beta.11 (Tailscale sign-in fixes).
+
+### Tailscale exits
+- The panel now lists **every device in your tailnet** with online/offline state, not only the ones offered as exit nodes - a phone that is connected but not set up as an exit node shows up with the exact steps: on the device *Run as exit node*, then in the admin console *Edit route settings -> Use as exit node*. It appears in the list within seconds.
+- **Stop using <exit>** returns Tailscale-routed workspaces to Direct.
+- A signed-in device that stopped (e.g. after an app update) reconnects by itself.
+
+## 1.5.0-beta.11 - 2026-12-14 (beta channel)
+
+**Tailscale exits: the sign-in actually completes now.**
+
+Two bugs in beta.8-10 broke the Tailscale sign-in:
+- **The panel wiped itself every 4 seconds.** The sign-in link, QR code and "waiting" message were repainted away right after the browser opened, so it looked as if nothing had happened.
+- **Every click started a brand-new sign-in** (with a reset), which invalidated the link you were approving in the browser at that moment. Clicking again after signing in also waited silently instead of opening anything.
+
+Now:
+- The panel shows **"Waiting for you to approve the sign-in..."** with the QR code and link, and moves on by itself once Tailscale confirms - no second click needed.
+- Clicking again **reuses the pending link**; *Start over with a new link* is a separate, explicit button.
+- Every Tailscale state is handled: **waiting for admin approval** (tailnets that approve new devices - with a button to the admin console), **signed in but disconnected** (*Connect*), connecting, and errors - with a **Details** section showing Tailscale's own health messages and last error.
+- Signed in but no exit nodes listed? The panel explains how to enable "Run as exit node" and approve it in the admin console.
+
+## 1.5.0-beta.10 - 2026-12-14 (beta channel)
+
+**Privacy, round two: tracking tags, plain HTTP on free exits, third-party cookies.**
+
+- **Tracking tags removed from links** (on by default). `utm_*`, `fbclid`, `gclid`, `msclkid`, `ttclid`, `igshid`, `srsltid`, Mailchimp/HubSpot/Marketo/Olytics ids and ~30 more are dropped from page addresses before the request is sent - the page loads the same. Checked: `?utm_source=..&fbclid=..&keep=1` arrives at the site as `?keep=1`.
+- **HTTPS only on free-pool exits** (on by default). In a workspace on the free community pool, `http://` is upgraded to `https://` - a volunteer exit operator could read and rewrite unencrypted pages. Direct, Tailscale and custom routes are unchanged; local addresses are never touched. A site with no HTTPS won't load on a pool exit: **Workspace settings -> Device profile -> Allow plain HTTP for <site>**, or use Direct.
+- **Block third-party cookies** (per workspace, off by default). Embedded trackers and ad frames get no cookie jar to follow you with inside that workspace. Checked: a cookie set by a third-party frame never reached the jar. Some "Sign in with..." pop-ins need third-party cookies - that's why it's opt-in.
+- **Settings -> Data & privacy -> Privacy protections** - global switches for device profiles, tracking-tag removal and HTTPS-only.
+- The exit-timezone lookup now goes over HTTPS.
+- "What Pigeonhole stores" now lists every service the app itself talks to (GitHub, the proxy lists and their test targets, ip-api.com for proxy locations, Tailscale).
+
+Network audit, measured on Windows 11: the page saw the proxy's IP; DNS resolution through SOCKS5/HTTP exits happens on the proxy side by design (Chromium sends host names to the proxy), and WebRTC is held to the proxy route (since 1.2). The DNS-leak test site could not tell the routes apart on this test network (both resolved via Google Public DNS), so that part is by design rather than by measurement.
+
+## 1.5.0-beta.9 - 2026-12-14 (beta channel)
+
+**Every workspace looks like its own computer - the same computer on every visit.**
+
+### Device profiles (fingerprint protection), on by default
+Sites can recognise a computer by *how* it draws and plays things, not just by cookies. Measured before this release with two workspaces on one PC: the canvas drawing, WebGL output, audio output and graphics card were **byte-identical in every workspace** - a site could link "different" identities through different proxies at a glance.
+
+- Each workspace now gets a small, **stable** device profile, created once and kept: tiny invisible per-workspace differences in canvas, WebGL and audio output, and a graphics-card model swapped within the same vendor (an NVIDIA stays an NVIDIA). Measured: different fingerprints per workspace, **unchanged across reloads and app restarts**.
+- Deliberately *not* scrambled per visit - a fingerprint that changes all the time looks like a bot and breaks remembered-device sign-ins.
+- Also applied inside iframes (including script-created ones), where trackers go to read the real values.
+- **Undetected by the lie tests we ran:** CreepJS gives Pigeonhole exactly the same headless / stealth / resistance verdicts as Microsoft Edge on the same machine (0% headless, 0% stealth); bot.sannysoft.com 31/31 (beta.8: 30/31).
+- Workspace settings -> **Device profile**: on/off, **Turn off for <this site>** if a site misbehaves, and **New device profile**.
+
+### Fewer giveaways
+- **Fixed: the Chrome identity script only reached the first page of each tab** (Chromium 156 needs the page domain enabled). Every page gets it now - and scripts no longer pile up on every navigation, a small long-session drag.
+- Permissions read like a fresh Chrome profile (`default` / `prompt`) instead of Electron's `denied` - a classic headless-browser tell.
+- `navigator.share` exists, as on Chrome for Windows.
+- Ad Shield's cosmetic rules are now invisible to pages (no `<style id="ph-adshield">` element anymore).
+- The CJK font kit is injected only on systems that actually lack CJK fonts - it used to add "Noto Sans SC/KR" to every page, the same marker for every Pigeonhole user.
+- Errors thrown through patched functions carry no extra stack frames.
+
+## 1.5.0-beta.8 - 2026-12-14 (beta channel)
+
+**Route a workspace through your own Tailscale exit - without routing your PC.**
+
+### Tailscale exits (Workspace settings -> Network -> Tailscale exit)
+- Pigeonhole runs its **own private Tailscale device** ("pigeonhole-<pc name>"): proxy-only (userspace networking + a local SOCKS5 port), its own state, "shields up" so nothing can connect in. Only the workspaces you route here use it - **your PC's own connection and its Tailscale stay exactly as they are**.
+- First time: **Sign in Pigeonhole's Tailscale device** opens the Tailscale sign-in page in your normal browser (a QR code is shown too). Approve it once.
+- Then pick any **exit node** in your tailnet (phone on mobile data, home server, ...) - online/offline shown live. The top bar shows `Tailscale <exit name>`, and pages get the exit's timezone automatically.
+- Needs the free Tailscale app installed (Pigeonhole uses its program files only). One exit at a time is shared by all Tailscale-routed workspaces. Windows only.
+- Exit nodes must be enabled on the device ("Run as exit node") and approved in the Tailscale admin console.
+
+### Sign-up pages that add the domain themselves (Proton)
+- **Copy box in the email wizard** - Username, full address, password and name, one click each. Proton keeps its username box inside a protected frame that no autofill can reach: copy the username, paste it there.
+- **Vault -> Username** copies just the part before the @.
+- When a username box already shows the provider's domain, Identity fill now enters only the username (it used to type the full address, e.g. `fox@proton.me@proton.me`).
+- A linked email reuses the primary identity's name instead of a random one.
+
+## 1.5.0-beta.7 - 2026-12-14 (beta channel)
+
+**Dual identities and Mobile mode.**
+
+### Dual identities - a trusted face, a private backbone
+Some sites refuse a provider outright (AWS refuses Atomic Mail). A workspace identity can now carry a **second, linked mailbox**:
+
+- **Vault -> Add a linked email** opens the email wizard in *linked* mode, Proton Mail preselected. The address is named after the primary one with a provider tag, so it is far less likely to be taken: `fox001@atomicmail.io` -> **`fox-atomic001@proton.me`** (each provider's own separator - providers without "-" get `fox.atomic001`). Edit it freely before signing up.
+- **The dual badge** - two stacked provider cards in the top bar: the mailbox in use sits in front, the linked one peeks out behind. **Click it to switch.** The vault shows both mailboxes side by side with *In use* / *Use this*, copy/show password and *Unlink*.
+- **Everything follows the active mailbox** - autofill, the "Sign in as ..." offer, the offer bar, the top bar and the status bar.
+- Linked mailboxes ride along in LAN sync and the vault export.
+
+### Mobile mode (Workspace settings -> Device)
+The opposite of Chrome's "Desktop site" switch: the workspace presents itself as **Android Chrome on a phone** - mobile user agent, mobile client hints (`Sec-CH-UA-Mobile: ?1`, platform Android), touch input, a 412 px phone screen at phone pixel density. Pages show in a centred phone-width frame. Per workspace; applies immediately.
+
+### Also
+- The browser identity is re-asserted on every new page, so it can never silently fall back.
+
+## 1.5.0-beta.6 - 2026-12-14 (beta channel)
+
+**The free pool, overhauled: bigger, longer-lived, and you choose.**
+
+### Scale - exits stop running out
+- **No more early retirement.** The pool used to forget a working exit after 15 minutes without a fresh probe and after every refresh. Now an exit that misses a check only *cools* (greyed out, re-tested in parallel every sweep) and comes back when it answers; it is forgotten only after 4 failed checks in a row and hours of silence. Swapping away from a slow exit no longer retires it either.
+- **Always topping up.** Instead of one batch every 12 minutes, the pool screens the next slice of the source lists every 3 minutes until it holds 150 fresh exits. Measured on Windows 11: **120 verified exits after ~7 minutes** (beta.4: 61-72, beta.3: 22).
+- **Exit type.** Every exit is labelled **Home** (residential ISP), **Mobile** (carrier) or **Datacenter**; home and mobile exits rank higher, and so do exits that have stayed up for hours.
+
+### Per-site results - not one trust score
+- Each exit keeps a ✓/✗ table per site: **AWS sign-up**, **AWS sign-in** (refused separately and more often than sign-up), **Google**, and up to 4 sites of your own (type one into the exit browser). Results expire and get re-tested.
+
+### Picking and filtering (Workspace settings -> Network -> Auto)
+- **Browse exits** - a ranked table: country, type, speed, uptime, a ✓/✗ column per tested site, which workspace uses it, and a **Use** button.
+- **Filters, saved per workspace** - works for a site, home / mobile only, max latency, only-these / never-these countries. Automatic picks and swaps follow the filter too.
+- **Find an exit for this site** - tests exits against the page open in the workspace *in the background* and switches only when one is accepted; the winner is remembered for that site. No more rerolling and burning exits.
+- **Lock this exit** - no automatic swaps at all while locked (sign-ups, logins). A hostile exit is still replaced.
+
+## 1.5.0-beta.5 - 2026-12-14 (beta channel)
+
+**Autofill is fast again, and stops breaking logins.**
+
+beta.2 typed every fill key by key, on every site, and clicked into each field with a real mouse event. That was slow, and when a page shifted between measuring a field and clicking it, the click landed on whatever was there instead - on Atomic Mail's login that was the recovery link.
+
+- **Instant fill everywhere by default** - the way it worked before beta.2.
+- **Real keystrokes only on strict sign-in / sign-up pages** (AWS, Google accounts, Microsoft, Apple ID, Proton account, Amazon), where risk engines check how text arrived. About 3x faster than beta.2 (~20-45 ms per key).
+- **No more mouse clicks during a fill.** Fields are focused directly; only keystrokes go through real input, so nothing can be clicked by accident.
+- **Keystrokes never land in the wrong field.** Focus is re-checked every few keys; if the page moves focus away and it can't be taken back, the value is set directly instead.
+- Consent boxes on strict pages are ticked with a real Space key on the box.
+
+Checked on Windows 11: Atomic Mail login fills instantly and stays on the sign-in page; the AWS sign-up email field receives only trusted key events (31 keys in ~1.5 s).
+
+## 1.5.0-beta.4 - 2026-12-14 (beta channel)
+
+**The free pool finds far more working exits, and ranks them by whether strict sites accept them.**
+
+- **3x the working exits.** Candidates are pre-screened with a raw SOCKS5/HTTP handshake - thousands per refresh in about 40 seconds - before the expensive browser probes. The old pipeline tried the first 300 entries in list order (mostly dead) and ended up with ~20 exits; measured on Windows 11: 2,600 screened, 330 answered, **61-72 verified** exits per refresh.
+- **More and better sources.** Eight new lists (hookzof, zloi, dpangestuw, ErcinDedeoglu, databay, vakhov, ...), lists are now sampled at random instead of reading only their stalest first lines, and each source's yield is tracked so productive lists are sampled first. Five dead lists were dropped (they answered 0-3% of the time). Two lists in `ip:port:Country` / `socks5://` format were being silently ignored - fixed.
+- **Reputation check.** The best exits are tested against strict sites through the browser itself: does the AWS sign-up page load or answer 403, does Google search answer or redirect to its captcha wall? Accepted exits score far higher and are assigned first; refused exits are swapped out when the workspace is idle. The Network panel shows the verdict ("trusted by AWS & Google" / "refused by AWS") and how many trusted exits the pool holds.
+- **Hostile exits are banned.** An exit caught intercepting HTTPS (presenting its own certificate - seen live during testing on the AWS sign-up) is banned for the session and the workspace is moved off it immediately. Chromium had already refused the page; nothing was sent through it.
+- **Rotate really rotates.** Lists carry the same machine on many ports; rotating away from a dead exit could land on another port of the same dead machine. Rotation now skips the whole host.
+
+Honest numbers: of ~70 verified free exits, typically 3-5 pass both AWS and Google, and free exits live minutes to hours. For strict sign-ups (AWS) a free trusted route such as Cloudflare WARP in proxy mode (`socks5 127.0.0.1:40000` as a custom proxy) is still the more reliable choice.
+
+## 1.5.0-beta.3 - 2026-12-14 (beta channel)
+
+**A sign-up keeps one identity from first step to last.** Three routing bugs could make a site see the same sign-up come from different places - the other half of "We couldn't verify your sign up session".
+
+- **No more exit swaps mid-session.** The pool supervisor used to replace a "degraded" exit with a better one in the background, without reloading - so a sign-up could start on one IP and finish on another. Quality upgrades now wait until the workspace has been idle for 20 minutes; only a dead exit is replaced at once.
+- **A route change drops the old connections.** Switching a workspace's route (a pool swap, a different proxy, or Proxy -> Direct) left live connections on the old route, so one page talked to a site through two IPs at once - including "Direct" pages still going out through the previous proxy. Every route change now closes the old connections first.
+- **The clock matches the exit.** Pages in a proxied workspace now see the exit's timezone (a German exit shows a Berlin clock), measured through the workspace's own route. A New York clock behind a European IP is a classic proxy tell. Direct workspaces keep your own clock.
+- **Hong Kong, mainland China and Macau exits are gone from the pool** (no more being steered into China editions of sites), together with sanctioned countries (BY, KP, IR, SY, CU) that US/EU services refuse. Russia stays banned. Already assigned exits from these countries are replaced on the next sweep.
+
+Strict sites (AWS among them) still refuse many free pool IPs outright with a 403 - that is the exit's reputation and no browser fix changes it.
+
+## 1.5.0-beta.2 - 2026-12-14 (beta channel)
+
+**Autofill types like a person.** This is the fix for "Something doesn't compute - We couldn't verify your sign up session" on the AWS / Amazon Quick sign-up (and the same family of failures on other strict sign-ups).
+
+Autofill used to write field values with a script and fire fake `input`/`keyup` events. Every one of those events is flagged `isTrusted: false`, and the field receives text without a single real key press or click - which risk engines score as a bot, so the sign-up session was rejected right after the email + name step.
+
+- **Real input, every fill.** Identity fill, the offer bar and the email wizard now click the field and type each character through Chromium's real input pipeline, with human timing. Pages see trusted pointer, focus, keydown, keypress, input and keyup events - the same as you typing.
+- **Consent boxes** are ticked with a real click too.
+- **Single "Name" fields** (AWS style: label *Name*, an example name as placeholder) are now recognised and filled from the identity.
+- A fill now takes a few seconds instead of an instant - that is the typing.
+
+Measured on Windows 11, Direct route, AWS Quick sign-up with Fill identity for email and name: every event the page saw was trusted (34/34 keys for the email, 10/10 for the name) and the flow reached *Verify your email*.
+
+## 1.5.0-beta.1 - 2026-12-14 (beta channel)
+
+**Sites trust Pigeonhole like they trust Chrome.** Sign-up and sign-in risk checks (AWS, Google, Microsoft, banks, Cloudflare) were rejecting the browser before they ever looked at the person - on a direct connection too.
+
+- **New engine: Electron 45.7 / Chrome 156** (was Chrome 140, unpatched since March).
+- **Pages see a plain Google Chrome.** The user agent no longer names Electron or Pigeonhole; client hints (`navigator.userAgentData`, `Sec-CH-UA`) list Google Chrome in Chrome's own order - in pages, iframes and workers; `window.chrome` looks like Chrome's.
+- **No more fingerprints of our own.** Zoom, middle-click, Ad Shield, Video Speed, the consent helper, autofill detection and the CJK probe run in an isolated world - pages can no longer see `window.__ph*` markers.
+- **Honest permissions.** A fresh workspace used to report notifications as already *granted*; prompted permissions now read as denied until you allow them.
+
+Measured on Windows 11: bot.sannysoft.com 30/31 (was failing on UA, brands and permissions); the Amazon Quick sign-up loads cleanly on a Direct route. Free pool exits can still be refused outright by strict sites (403) - that is the exit IP's reputation, not the browser; use Direct for those sign-ups.
+
+Back up `%APPDATA%\Pigeonhole` before trying a beta - the engine upgrade migrates the profile.
+
 ## 1.4.2-beta.4 - 2026-12-14 (beta channel)
 
 **Duplicate tab - the one Chrome tab action identity workspaces actually need.**

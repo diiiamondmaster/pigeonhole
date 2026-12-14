@@ -47,7 +47,18 @@ const PAGE_HELPERS = `
     } catch {}
     return parts.join(' ').replace(/\\s+/g, ' ').trim().toLowerCase().slice(0, 400);
   };
+  // Human-path fill (1.5): text fields and consent ticks are QUEUED here and
+  // typed / clicked by the main process through real input events (see
+  // main/humaninput.js). Synthetic setter fills are a bot signal to sign-up
+  // risk engines. The legacy setter below only runs without the queue
+  // (an old main process) or as humaninput's last-resort fallback.
+  const Q = (window.__phTypeQ = window.__phTypeQ || []);
+  const PENDING = (window.__phTypePending = window.__phTypePending || new WeakSet());
+  const HUMAN = !!window.__phHuman;
+  const queueType = (el, v) => { if (!PENDING.has(el)) { PENDING.add(el); Q.push({ el, v: String(v) }); } return true; };
+  const queueClick = (el) => { if (!PENDING.has(el)) { PENDING.add(el); Q.push({ el, click: true }); } return true; };
   const setVal = (el, v) => {
+    if (HUMAN && el && el.tagName !== 'SELECT') return queueType(el, v);
     try {
       const proto = (el instanceof HTMLTextAreaElement) ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
@@ -75,6 +86,7 @@ const PAGE_HELPERS = `
     const had = (el.value || '') !== '';
     if (had && !ours.has(el)) return false;   // user/site value - hands off
     if (had && ours.has(el) && el.value === v) return true;   // already ours
+    if (PENDING.has(el)) { ours.add(el); return true; }      // queued, typing in progress
     if (setVal(el, v)) { ours.add(el); return true; }
     return false;
   };
@@ -119,6 +131,10 @@ const PAGE_HELPERS = `
       if (/first(\\s?name)?|given|forename/.test(h)) { slots.first = el; continue; }
       if (/last(\\s?name)?|family|surname/.test(h)) { slots.last = el; continue; }
       if (/^(full|your|display)?\\s*name$|full.?name|display.?name/.test(h) && /name/.test(h)) { slots.full = el; continue; }
+      // a single "Name" field whose placeholder is an example person (AWS:
+      // label "Name", placeholder "Maria José Silva") or autocomplete=name
+      { let lt = ''; try { lt = [...(el.labels || [])].map(l => l.textContent || '').join(' ').replace(/\\s+/g, ' ').trim().toLowerCase(); } catch {}
+        if (el.getAttribute('autocomplete') === 'name' || /^(full |your |display )?name\\b/.test(lt)) { slots.full = el; continue; } }
       if (/birth|dob|b-?day|date.?of.?birth/.test(h)) {
         if (/month|^mm$/.test(h)) slots.dobMonth = el;
         else if (/year|yyyy|^yy$/.test(h)) slots.dobYear = el;
@@ -305,7 +321,7 @@ export function providerFillScript(v) {
 
     // terms
     let ticked = 0;
-    for (const t of slots.terms) { if (!t.checked) { try { t.click(); ticked++; } catch {} } }
+    for (const t of slots.terms) { if (!t.checked) { try { if (HUMAN) queueClick(t); else t.click(); ticked++; } catch {} } }
     if (slots.terms.length) filled.push(ticked ? 'terms (' + ticked + ')' : 'terms (already on)');
 
     return JSON.parse(JSON.stringify({ ok: true, filled: [...new Set(filled)], missed, notes, protectedBoxes,
@@ -324,7 +340,16 @@ export function siteFillScript(v) {
     const { slots, protectedBoxes } = scanFields();
     const filled = [], missed = [], notes = [];
     const idEl = slots.email || slots.username;
-    if (idEl) { if (fillIfEmpty(idEl, v.email)) filled.push(slots.email ? 'email' : 'username'); else filled.push(slots.email ? 'email (kept)' : 'username (kept)'); }
+    // 1.5: a username box that already carries the domain (Proton shows
+    // "@proton.me" right next to it, the provider's own pages generally do)
+    // gets only the part before the @ - the full address there came out as
+    // "fox@proton.me@proton.me", which the provider refuses
+    const dom = String(v.email || '').split('@')[1] || '';
+    const localOnly = !!(idEl && dom && !slots.email && (
+      aroundText(idEl).includes('@' + dom.toLowerCase()) ||
+      location.hostname.toLowerCase().endsWith(dom.toLowerCase().split('.').slice(-2).join('.'))));
+    const idVal = localOnly ? String(v.email).split('@')[0] : v.email;
+    if (idEl) { if (fillIfEmpty(idEl, idVal)) filled.push(slots.email ? 'email' : 'username'); else filled.push(slots.email ? 'email (kept)' : 'username (kept)'); }
     else { missed.push('email'); if (protectedBoxes.length) notes.push('username box is a protected widget - type it by hand'); }
     const pws2 = (() => { const seenEl = new Set(); return [...slots.passNew, ...slots.passCur.map(el => ({ el, confirm: false }))]
       .filter(p => { if (seenEl.has(p.el)) return false; seenEl.add(p.el); return true; }) })();
@@ -336,10 +361,11 @@ export function siteFillScript(v) {
       else missed.push('password');
     } else if (!pws2.length) missed.push('password');
     let ticked = 0;
-    for (const t of slots.terms) { if (!t.checked) { try { t.click(); ticked++; } catch {} } }
+    for (const t of slots.terms) { if (!t.checked) { try { if (HUMAN) queueClick(t); else t.click(); ticked++; } catch {} } }
     if (slots.terms.length) filled.push(ticked ? 'terms' : 'terms (already on)');
     if (slots.first && v.first && fillIfEmpty(slots.first, v.first)) filled.push('first name');
     if (slots.last && v.last && fillIfEmpty(slots.last, v.last)) filled.push('last name');
+    if (slots.full && !slots.first && !slots.last && (v.first || v.last) && fillIfEmpty(slots.full, [v.first, v.last].filter(Boolean).join(' '))) filled.push('name');
     return JSON.parse(JSON.stringify({ ok: true, filled: [...new Set(filled)], missed, notes, protectedBoxes,
       captcha: !!slots.captcha || capCount() > 0 }));
   } catch (e) { return { ok: false, error: String(e) }; } })()`;
@@ -348,11 +374,25 @@ export function siteFillScript(v) {
 // ------------------------------------------------------------------
 // run helpers (execute inside a webview, never throw to the caller)
 // ------------------------------------------------------------------
+// sign-in / sign-up hosts whose risk engines score HOW text arrived
+export const STRICT_HOSTS = /(^|\.)(signin\.aws|signin\.aws\.amazon\.com|signup\.aws\.amazon\.com|profile\.aws\.amazon\.com|accounts\.google\.com|login\.live\.com|signup\.live\.com|login\.microsoftonline\.com|appleid\.apple\.com|account\.proton\.me|www\.amazon\.[a-z.]+)$/i;
+
 export async function runIn(wv, script) {
   if (!wv) return null;
   try {
-    const result = await wv.executeJavaScript(script, false);
-    return result;
+    // isolated world via the main process (see ph:guest-exec); the plain
+    // webview path is only a fallback for an older preload
+    const g = window.pigeonhole && window.pigeonhole.guest;
+    if (g && typeof wv.getWebContentsId === 'function') {
+      // trusted keystrokes only where risk engines demand them; everywhere
+      // else the fill is instant (beta.2 typed on every site - slow, and
+      // broke multi-step logins such as Atomic Mail)
+      let host = '';
+      try { host = new URL(wv.getURL()).hostname; } catch { }
+      const human = STRICT_HOSTS.test(host) ? 1 : 0;
+      return await g.exec(wv.getWebContentsId(), 'window.__phHuman = ' + human + ';' + script);
+    }
+    return await wv.executeJavaScript(script, false);
   } catch { return null; }
 }
 

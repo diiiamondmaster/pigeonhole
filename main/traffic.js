@@ -31,12 +31,30 @@ function hook(wsId) {
     // with the headers, onBeforeSendHeaders stalls every request in this
     // Electron build.
     const HTTP_ONLY = { urls: ['http://*/*', 'https://*/*'] };
+    const privacy = require('./privacy');
     ses.webRequest.onBeforeSendHeaders(HTTP_ONLY, (details, cb) => {
       try {
         const len = Number(details.requestHeaders['Content-Length'] || details.requestHeaders['content-length'] || 0);
         if (len > 0) c.up += len;
       } catch { }
+      // 1.5: third-party cookies off (per workspace): embedded trackers get
+      // no cookie jar to follow you with
+      try {
+        if (privacy.block3p(wsId) && privacy.isThirdParty(details)) {
+          delete details.requestHeaders.Cookie; delete details.requestHeaders.cookie;
+        }
+      } catch { }
       cb({ requestHeaders: details.requestHeaders });
+    });
+    ses.webRequest.onHeadersReceived(HTTP_ONLY, (details, cb) => {
+      try {
+        if (privacy.block3p(wsId) && details.responseHeaders && privacy.isThirdParty(details)) {
+          const h = { ...details.responseHeaders };
+          for (const k of Object.keys(h)) if (k.toLowerCase() === 'set-cookie') delete h[k];
+          return cb({ responseHeaders: h });
+        }
+      } catch { }
+      cb({});
     });
     ses.webRequest.onCompleted(HTTP_ONLY, (details) => {
       try {

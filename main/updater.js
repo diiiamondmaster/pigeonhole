@@ -20,7 +20,7 @@ const { spawn } = require('child_process');
 const RELEASES_LATEST_API = process.env.PH_UPDATE_API ||
   'https://api.github.com/repos/diiiamondmaster/pigeonhole/releases/latest';
 const RELEASES_LIST_API = process.env.PH_UPDATE_LIST_API ||
-  'https://api.github.com/repos/diiiamondmaster/pigeonhole/releases?per_page=10';
+  'https://api.github.com/repos/diiiamondmaster/pigeonhole/releases?per_page=50';
 // matches Pigeonhole-1.0.6-win-x64.zip and Pigeonhole-1.1.0-beta.1-win-x64.zip
 const ASSET_RE = /^pigeonhole-(\d+(?:\.\d+)*(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?)-win-x64\.zip$/i;
 
@@ -180,7 +180,11 @@ function createUpdater(send, hooks = {}) {
         if (res.status !== 200) throw new Error('GitHub answered HTTP ' + res.status + (res.status === 403 ? ' (rate limited?)' : ''));
         const rels = JSON.parse(res.body.toString('utf8'));
         if (!Array.isArray(rels)) throw new Error('Unexpected release feed');
-        rel = rels.find(r => (r.assets || []).some(a => ASSET_RE.test(a.name || ''))) || null;
+        // the NEWEST by version, not the first in GitHub's list: GitHub sorts
+        // tags as text, so "beta.11" came after "beta.9" and beta users were
+        // offered beta.9 forever (1.5.1 fix)
+        const ok = rels.filter(r => !r.draft && (r.assets || []).some(a => ASSET_RE.test(a.name || '')) && String(r.tag_name || '').replace(/^v/, ''));
+        rel = ok.reduce((best, r) => !best || isNewer(String(r.tag_name).replace(/^v/, ''), String(best.tag_name).replace(/^v/, '')) ? r : best, null);
         if (!rel) throw new Error('No release with a Windows zip asset is available');
       } else {
         const res = await get(RELEASES_LATEST_API, GH_HEADERS);

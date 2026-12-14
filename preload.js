@@ -22,6 +22,11 @@ ipcRenderer.on('ph-event', (_e, data) => { if (phEarlyOn) phEarly.push(data); })
 
 contextBridge.exposeInMainWorld('pigeonhole', {
   state: () => invoke('ph:state'),
+  // helper scripts for guest pages run in Pigeonhole's isolated world, never
+  // the page's own (no globals, no patched prototypes for sites to find)
+  guest: {
+    exec: (wcId, code) => invoke('ph:guest-exec', wcId, code)
+  },
   workspaces: {
     create: (opts) => invoke('ph:ws-create', opts),
     duplicate: (wsId) => invoke('ph:ws-duplicate', wsId),
@@ -32,6 +37,9 @@ contextBridge.exposeInMainWorld('pigeonhole', {
     setProxy: (wsId, cfg) => invoke('ph:ws-set-proxy', wsId, cfg),
     setProxyMode: (wsId, mode, region) => invoke('ph:ws-proxy-mode', wsId, mode, region),
     setUserAgent: (wsId, ua) => invoke('ph:ws-set-useragent', wsId, ua),
+    setMobile: (wsId, on) => invoke('ph:ws-set-mobile', wsId, on),
+    fingerprint: (wsId, patch) => invoke('ph:ws-fp', wsId, patch || {}),
+    privacy: (wsId, patch) => invoke('ph:ws-privacy', wsId, patch || {}),
     testProxy: (wsId, url) => invoke('ph:ws-test-proxy', wsId, url),
     clearData: (wsId) => invoke('ph:ws-clear-data', wsId),
     setGroup: (wsId, group) => invoke('ph:ws-set-group', wsId, group)
@@ -63,6 +71,15 @@ contextBridge.exposeInMainWorld('pigeonhole', {
   permissions: {
     decide: (id, allow, always) => invoke('ph:permission-decide', id, allow, always)
   },
+  tailscale: {
+    status: () => invoke('ph:ts-status'),
+    login: (fresh) => invoke('ph:ts-login', !!fresh),
+    connect: () => invoke('ph:ts-connect'),
+    clearExit: () => invoke('ph:ts-clear'),
+    logout: () => invoke('ph:ts-logout'),
+    use: (wsId, ip, name) => invoke('ph:ts-use', wsId, ip, name),
+    openExternal: (url) => invoke('ph:open-external', url)
+  },
   pool: {
     status: () => invoke('ph:pool-status'),
     refresh: () => invoke('ph:pool-refresh'),
@@ -72,7 +89,15 @@ contextBridge.exposeInMainWorld('pigeonhole', {
     notePage: (wsId, ok) => invoke('ph:pool-note-page', wsId, !!ok),
     bulk: () => invoke('ph:pool-bulk'),
     dupes: () => invoke('ph:pool-dupes'),
-    health: () => invoke('ph:pool-health')
+    health: () => invoke('ph:pool-health'),
+    list: () => invoke('ph:pool-list'),
+    sites: () => invoke('ph:pool-sites'),
+    addSite: (url) => invoke('ph:pool-add-site', url),
+    removeSite: (id) => invoke('ph:pool-remove-site', id),
+    prefs: (wsId) => invoke('ph:pool-prefs', wsId),
+    setPrefs: (wsId, patch) => invoke('ph:pool-set-prefs', wsId, patch),
+    use: (wsId, key) => invoke('ph:pool-use', wsId, key),
+    find: (wsId, url) => invoke('ph:pool-find', wsId, url)
   },
   tabs: { save: (wsId, tabs) => invoke('ph:tabs-save', wsId, tabs) },
   history: {
@@ -91,6 +116,8 @@ contextBridge.exposeInMainWorld('pigeonhole', {
   },
   vault: {
     setIdentity: (wsId, identity) => invoke('ph:vault-set-identity', wsId, identity),
+    setActive: (wsId, slot) => invoke('ph:vault-set-active', wsId, slot),
+    removeLinked: (wsId) => invoke('ph:vault-remove-linked', wsId),
     updateIdentity: (wsId, patch) => invoke('ph:vault-update-identity', wsId, patch),
     accounts: (wsId) => invoke('ph:vault-accounts', wsId),
     addAccount: (wsId, acct) => invoke('ph:vault-add-account', wsId, acct),

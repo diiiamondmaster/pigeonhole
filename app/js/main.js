@@ -1,6 +1,7 @@
 // Chrome bootstrap: loads state, wires the top bar / status bar / shortcuts
 // and routes events from the main process (menu actions, new tabs, downloads).
 import { el, qs, escapeHtml, lazy } from './util.js';
+import { duoBadge } from './duo.js';
 import { icon } from './icons.js';
 import * as S from './state.js';
 import { bus, PH } from './state.js';
@@ -107,7 +108,7 @@ async function boot() {
   window.addEventListener('keydown', onChromeKey, { capture: true });
 
   bus.on('ws-activated', () => { renderTopbar(); renderStatusbar(); syncAddr(); syncNav(); syncFillBtn(); });
-  bus.on('chrome-updated', () => { renderTopbar(); renderSidebar(); renderStatusbar(); syncFillBtn(); applyUiPrefs(); });
+  bus.on('chrome-updated', () => { renderTopbar(); renderSidebar(); renderStatusbar(); syncFillBtn(); applyUiPrefs(); syncMobileFrames(); });
   bus.on('active-tab-updated', ({ wsId, tab }) => {
     if (wsId !== S.getActiveWsId()) return;
     renderStatusbar();
@@ -137,6 +138,15 @@ function applyUiPrefs() {
   document.documentElement.style.setProperty('--tile', tile);
 }
 
+// 1.5 mobile mode: a mobile workspace's pages sit in a centred phone-width
+// frame (the page itself is told it is a 412 px wide phone screen)
+function syncMobileFrames() {
+  for (const w of S.workspaces()) {
+    const c = Tabs.containerFor(w.id);
+    if (c && c.root) c.root.classList.toggle('mobile', !!w.mobile);
+  }
+}
+
 // ---------- top bar ----------
 function renderTopbar() {
   const w = S.activeWs();
@@ -160,11 +170,17 @@ function renderTopbar() {
     onclick: (e) => { e.stopPropagation(); openNetMenu(e.currentTarget, w); }
   },
     el('span', { class: 'dot' }),
-    el('span', { text: isPool ? 'Auto' : (proxied ? 'Proxy' : 'Direct') }),
+    el('span', { text: isPool ? 'Auto' : (proxied && w.proxy.source === 'tailscale' ? 'Tailscale' : (proxied ? 'Proxy' : 'Direct')) }),
+    ...(proxied && w.proxy.source === 'tailscale' && w.proxy.exitName ? [el('span', { class: 'cc', style: { fontWeight: 650 }, text: ' ' + w.proxy.exitName.slice(0, 18) })] : []),
     ...(isPool && w.proxy.country ? [el('span', { class: 'cc', style: { fontWeight: 650 }, text: ' ' + w.proxy.country })] : []));
+  // 1.5: dual identity badge (front = mailbox in use) and the mobile marker
+  const duo = duoBadge(w);
+  const phone = w.mobile ? el('span', { class: 'mobile-chip', title: 'Mobile mode: sites see this workspace as Android Chrome on a phone', html: '<svg width="11" height="14" viewBox="0 0 11 14" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="1" width="9" height="12" rx="2"/><path d="M4.5 10.5h2"/></svg>' }) : null;
   chip.replaceChildren(
     el('span', { class: 'ws-avatar', style: { '--h': w.hue }, text: w.num }),
+    ...(duo ? [duo] : []),
     meta,
+    ...(phone ? [phone] : []),
     net);
   // clickable chip = quick path to this workspace's settings (straight to
   // Network/proxy - the #1 beta question was "where do I even turn it on")

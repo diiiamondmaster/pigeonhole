@@ -210,6 +210,24 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     return saved;
   });
 
+  // ---------- guest helper scripts (isolated world) ----------
+  // The chrome renderer's autofill/detection scripts used to run through
+  // <webview>.executeJavaScript - the PAGE's main world, where every
+  // window.__ph* marker was visible to the site's own scripts (risk engines
+  // enumerate globals). They run in Pigeonhole's isolated world now: same
+  // DOM, separate JS globals.
+  ipcMain.handle('ph:guest-exec', async (_e, wcId, code) => {
+    if (!Number.isInteger(wcId) || typeof code !== 'string' || code.length > 512 * 1024) throw bad('bad guest exec');
+    const { webContents } = require('electron');
+    const wc = webContents.fromId(wcId);
+    if (!wc || wc.isDestroyed() || wc.getType() !== 'webview') throw bad('no such guest');
+    const result = await wc.executeJavaScriptInIsolatedWorld(require('./trust').PH_WORLD, [{ code }], false);
+    // fills queued by the script are typed for real before we answer, so the
+    // caller's "filled" report describes what the page actually received
+    try { await require('./humaninput').drain(wc); } catch { }
+    return result;
+  });
+
   // ---------- per-workspace user agent ----------
   // Saves the override (empty string = back to the default identity) and
   // stamps it onto the live session right away - workspaces without a session
@@ -224,6 +242,7 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     try {
       session.fromPartition('persist:' + wsId).setUserAgent(saved || app.userAgentFallback);
     } catch { }
+    try { require('./trust').refreshWorkspace(wsId); } catch { }
     send('state-changed', { reason: 'ws-useragent', wsId });
     send('ua-applied', { wsId, userAgent: saved || app.userAgentFallback });
     return saved;
@@ -318,6 +337,44 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
   // public IP) right now - the UI turns this into a non-intrusive warning
   ipcMain.handle('ph:pool-dupes', () => pool.exitDupes());
   ipcMain.handle('ph:pool-health', () => pool.exitHealth());
+  // 1.5 Tailscale exits: Pigeonhole's private proxy-only node
+  const ts = require('./tailscale');
+  ipcMain.handle('ph:ts-status', () => ts.status());
+  ipcMain.handle('ph:ts-login', (_e, fresh) => ts.login({ fresh: !!fresh }));
+  ipcMain.handle('ph:ts-connect', () => ts.connect());
+  ipcMain.handle('ph:ts-clear', async () => {
+    const changed = await ts.clearExit();
+    for (const id of changed) {
+      try { await applyWorkspaceProxy(id, session.fromPartition('persist:' + id), { force: true }); } catch { }
+      send('proxy-applied', { wsId: id, proxy: null, reload: true });
+      send('state-changed', { reason: 'ws-proxy', wsId: id });
+    }
+    return changed.length;
+  });
+  ipcMain.handle('ph:ts-logout', () => ts.logout());
+  ipcMain.handle('ph:ts-use', async (_e, wsId, ip, name) => {
+    if (!WS_ID.test(wsId || '')) throw bad('bad id');
+    const saved = await ts.useExit(wsId, String(ip || ''), String(name || ''));
+    for (const w of store.state.workspaces) {
+      if (w.proxy && w.proxy.source === 'tailscale') {
+        try { await applyWorkspaceProxy(w.id, session.fromPartition('persist:' + w.id), { force: true }); } catch { }
+        send('proxy-applied', { wsId: w.id, proxy: store.sanitizeProxy(w.proxy), reload: w.id === wsId });
+      }
+    }
+    send('state-changed', { reason: 'ws-proxy', wsId });
+    return saved;
+  });
+  ipcMain.handle('ph:open-external', (_e, url) => { if (/^https:\/\/login\.tailscale\.com\//.test(String(url || '')) || /^https:\/\/login\.tailscale\.com\/admin\//.test(String(url || '')) || /^https:\/\/tailscale\.com\//.test(String(url || ''))) shell.openExternal(String(url)); return true; });
+
+  // 1.5 exit browser / per-site finder / per-workspace filter + lock
+  ipcMain.handle('ph:pool-list', () => pool.list({ limit: 120 }));
+  ipcMain.handle('ph:pool-sites', () => pool.sites());
+  ipcMain.handle('ph:pool-add-site', (_e, url) => pool.addSite(String(url || '').slice(0, 300)));
+  ipcMain.handle('ph:pool-remove-site', (_e, id) => pool.removeSite(String(id || '').slice(0, 120)));
+  ipcMain.handle('ph:pool-prefs', (_e, wsId) => { if (!WS_ID.test(wsId || '')) throw bad('bad id'); return pool.getPrefs(wsId); });
+  ipcMain.handle('ph:pool-set-prefs', (_e, wsId, patch) => { if (!WS_ID.test(wsId || '')) throw bad('bad id'); return pool.setPrefs(wsId, patch && typeof patch === 'object' ? patch : {}); });
+  ipcMain.handle('ph:pool-use', (_e, wsId, key) => { if (!WS_ID.test(wsId || '')) throw bad('bad id'); return pool.useExit(wsId, String(key || '').slice(0, 60)); });
+  ipcMain.handle('ph:pool-find', (_e, wsId, url) => { if (!WS_ID.test(wsId || '')) throw bad('bad id'); return pool.findFor(wsId, String(url || '').slice(0, 2000)); });
 
   // proxy mode switch: 'direct' | 'auto' | 'custom' (custom is applied by the
   // normal ph:ws-set-proxy flow once the user fills the fields)
@@ -438,6 +495,8 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     if (patch.wsAnim != null) out.wsAnim = !!patch.wsAnim;
     if (typeof patch.adshieldLevel === 'string') out.adshieldLevel = ['basic', 'standard', 'strict'].includes(patch.adshieldLevel) ? patch.adshieldLevel : 'standard';
     if (patch.poolAutoNewWorkspaces != null) out.poolAutoNewWorkspaces = !!patch.poolAutoNewWorkspaces;
+    for (const k of ['fpProtect', 'stripTracking', 'httpsOnlyPool']) if (patch[k] != null) out[k] = !!patch[k];
+    if (typeof patch.poolBlockCountries === 'string') out.poolBlockCountries = [...new Set(patch.poolBlockCountries.toUpperCase().split(/[\s,;]+/).filter(x => /^[A-Z]{2}$/.test(x)))].join(',');
     const saved = store.setSettings(out);
     applyWindowTheme(getWindow(), saved.theme);   // keep the window bg in sync (no flash on next boot)
     send('state-changed', { reason: 'settings' });
@@ -462,15 +521,77 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     if (!id || typeof id.email !== 'string' || !id.email.includes('@')) throw bad('email required');
     return store.setIdentity(wsId, {
       email: str(id.email, 200), password: typeof id.password === 'string' ? id.password.slice(0, 256) : '',
-      displayName: str(id.displayName, 80), provider: str(id.provider, 60)
+      displayName: str(id.displayName, 80), provider: str(id.provider, 60),
+      slot: id.slot === 'linked' ? 'linked' : 'primary'
     });
+  });
+
+  ipcMain.handle('ph:vault-set-active', (_e, wsId, slot) => {
+    if (!WS_ID.test(wsId || '')) throw bad('bad id');
+    const r = store.setActiveIdentity(wsId, slot === 'linked' ? 'linked' : 'primary');
+    send('state-changed', { reason: 'ws-identity', wsId });
+    return r;
+  });
+  ipcMain.handle('ph:vault-remove-linked', (_e, wsId) => {
+    if (!WS_ID.test(wsId || '')) throw bad('bad id');
+    const r = store.removeLinkedIdentity(wsId);
+    send('state-changed', { reason: 'ws-identity', wsId });
+    return r;
+  });
+
+  // 1.5 per-workspace privacy: third-party cookies, plain-HTTP exceptions
+  ipcMain.handle('ph:ws-privacy', (_e, wsId, patch) => {
+    if (!WS_ID.test(wsId || '')) throw bad('bad id');
+    const ws = store.getWorkspace(wsId);
+    if (!ws) throw bad('no such workspace');
+    const p = patch && typeof patch === 'object' ? patch : {};
+    if (p.block3pCookies != null) ws.block3pCookies = !!p.block3pCookies;
+    if (!Array.isArray(ws.httpAllow)) ws.httpAllow = [];
+    if (typeof p.allowHttp === 'string' && /^[a-z0-9.-]{1,253}$/i.test(p.allowHttp) && !ws.httpAllow.includes(p.allowHttp.toLowerCase())) ws.httpAllow.push(p.allowHttp.toLowerCase());
+    if (typeof p.disallowHttp === 'string') ws.httpAllow = ws.httpAllow.filter(h => h !== p.disallowHttp);
+    store.save();
+    send('state-changed', { reason: 'ws-privacy', wsId });
+    return { block3pCookies: !!ws.block3pCookies, httpAllow: [...ws.httpAllow] };
+  });
+
+  // 1.5 device profile (fingerprint protection) per workspace
+  ipcMain.handle('ph:ws-fp', (_e, wsId, patch) => {
+    if (!WS_ID.test(wsId || '')) throw bad('bad id');
+    const ws = store.getWorkspace(wsId);
+    if (!ws) throw bad('no such workspace');
+    const fpm = require('./fingerprint');
+    fpm.cfgFor(ws);   // make sure a profile exists
+    const p = patch && typeof patch === 'object' ? patch : {};
+    if (p.on != null) ws.fp.on = !!p.on;
+    const hostOk = (h) => /^[a-z0-9.-]{1,253}$/.test(h);
+    if (typeof p.addOff === 'string') { const h = p.addOff.toLowerCase().replace(/^www\./, ''); if (hostOk(h) && !ws.fp.off.includes(h)) ws.fp.off.push(h); }
+    if (typeof p.removeOff === 'string') ws.fp.off = ws.fp.off.filter(h => h !== p.removeOff);
+    if (p.regenerate) { const keepOff = ws.fp.off, keepOn = ws.fp.on; ws.fp = { ...fpm.newProfile(), off: keepOff, on: keepOn }; }
+    store.save();
+    try { require('./trust').refreshWorkspace(wsId); } catch { }
+    send('state-changed', { reason: 'ws-fp', wsId });
+    return { on: ws.fp.on !== false, off: [...ws.fp.off], createdAt: ws.fp.createdAt };
+  });
+
+  // 1.5 mobile mode: the workspace presents itself as Android Chrome
+  ipcMain.handle('ph:ws-set-mobile', (_e, wsId, on) => {
+    if (!WS_ID.test(wsId || '')) throw bad('bad id');
+    const ws = store.getWorkspace(wsId);
+    if (!ws) throw bad('no such workspace');
+    ws.mobile = !!on;
+    store.save();
+    try { require('./trust').refreshWorkspace(wsId); } catch { }
+    send('state-changed', { reason: 'ws-mobile', wsId });
+    send('ua-applied', { wsId });
+    return ws.mobile;
   });
 
   ipcMain.handle('ph:vault-update-identity', (_e, wsId, patch) => {
     if (!WS_ID.test(wsId || '')) throw bad('bad id');
     return store.updateIdentity(wsId, {
       email: str(patch?.email, 200), displayName: str(patch?.displayName, 80),
-      provider: str(patch?.provider, 60), password: typeof patch?.password === 'string' ? patch.password.slice(0, 256) : undefined
+      provider: str(patch?.provider, 60), password: typeof patch?.password === 'string' ? patch.password.slice(0, 256) : undefined,
+      slot: patch?.slot === 'linked' ? 'linked' : (patch?.slot === 'primary' ? 'primary' : undefined)
     });
   });
 
@@ -499,7 +620,9 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     if (!WS_ID.test(wsId || '')) throw bad('bad id');
     const ws = store.getWorkspace(wsId);
     if (!ws) throw bad('no such workspace');
-    if (which === 'identity') return store.decryptSecret(ws.identity?.password);
+    if (which === 'identity') return store.identitySecret(ws, 'active');
+    if (which === 'identity-primary') return store.identitySecret(ws, 'primary');
+    if (which === 'identity-linked') return store.identitySecret(ws, 'linked');
     if (which === 'shared') return store.getSharedPassword();
     if (which === 'account' && ref && isHttpUrl(ref.origin)) {
       const a = ws.accounts.find(a => a.origin === String(ref.origin).replace(/\/+$/, '') && a.email === ref.email);
@@ -519,7 +642,8 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
       workspaces: targets.map(w => ({
         name: w.name, identity: w.identity ? {
           email: w.identity.email, password: store.decryptSecret(w.identity.password) || '',
-          displayName: w.identity.displayName, provider: w.identity.provider
+          displayName: w.identity.displayName, provider: w.identity.provider,
+          linked: w.identity.linked ? { email: w.identity.linked.email, password: store.decryptSecret(w.identity.linked.password) || '', displayName: w.identity.linked.displayName, provider: w.identity.linked.provider } : null
         } : null,
         accounts: w.accounts.map(a => ({ origin: a.origin, email: a.email, password: store.decryptSecret(a.password) || '', title: a.title }))
       }))

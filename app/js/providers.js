@@ -36,6 +36,7 @@ export const PROVIDERS = [
     free: 'Unlimited storage, 10 aliases, 25 MB attachments',
     notes: 'Encrypted provider that asks for nothing personal: a first name, the address and a password. You get a 12-word seed phrase - save it, it is the ONLY recovery method. Works well from shared IPs.',
     domains: ['atomicmail.io'],
+    sep: '.',
     successPatterns: [/atomicmail\.io\/app(?!\/auth)/i, /atomicmail\.io\/app\/#/i],
     recommended: true,
     default: true
@@ -51,6 +52,7 @@ export const PROVIDERS = [
     free: '1 address, up to 1 GB, 150 messages/day',
     notes: 'Swiss privacy provider, running since 2014. Pick the Free plan on the first screen; recovery details are optional - skip them to keep accounts unlinked.',
     domains: ['proton.me', 'protonmail.com'],
+    sep: '-',
     successPatterns: [/account\.proton\.me\/u\/\d+/i, /mail\.proton\.me/i, /account\.proton\.me\/(mail|download|dashboard)/i],
     recommended: true
   },
@@ -65,6 +67,7 @@ export const PROVIDERS = [
     free: 'Free base plan, OpenPGP',
     notes: 'Belgian secure mail since 2013. No phone, but it tightens up when the signup comes from a shared/proxy IP - if the form refuses you, turn this workspace\'s proxy off for the signup.',
     domains: ['mailfence.com'],
+    sep: '.',
     successPatterns: [/mailfence\.com\/(inbox|mail|start)/i],
     recommended: false
   },
@@ -79,6 +82,7 @@ export const PROVIDERS = [
     free: '1 GB storage, 1 calendar',
     notes: 'German privacy provider (formerly Tutanota). Heads-up: signups made through VPN/proxy exits are put in an approval queue that can take 48 hours or more, and free accounts that sit unused get deleted. Prefer it on a direct connection, or pick another provider while routed through the pool. Exports a backup file Pigeonhole captures for this workspace automatically.',
     domains: ['tuta.com', 'tutanota.com', 'tuta.io', 'tutamail.com', 'tutanota.de', 'keemail.me'],
+    sep: '.',
     successPatterns: [/app\.tuta\.com\/(mail|wizard|login)/i, /app\.tuta\.com\/[a-z]{2}\/mail/i],
     recommended: false
   }

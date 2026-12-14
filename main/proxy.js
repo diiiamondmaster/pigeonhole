@@ -42,8 +42,45 @@ async function applyWorkspaceProxy(wsId, ses, { force = false } = {}) {
   const same = prev && prev.mode === rules.mode && prev.proxyRules === rules.proxyRules && prev.proxyBypassRules === rules.proxyBypassRules;
   if (same && !force) return prev.mode === 'fixed_servers';
   await ses.setProxy(rules);
+  // A changed route must not leave live keep-alive / HTTP-2 connections on
+  // the OLD route: requests on reused connections kept the old exit IP while
+  // new ones took the new route, so one sign-up talked to the site from two
+  // IPs (or from the proxy after switching to Direct). Drop them; the next
+  // request reconnects through the new route.
+  if (prev) { try { await ses.closeAllConnections(); } catch { } }
   appliedRules.set(ses, rules);
+  try { require('./trust').refreshWorkspace(wsId); } catch { }   // exit timezone follows the route
+  if (rules.mode === 'fixed_servers') measureExitTimezone(wsId, ses, rules.proxyRules).catch(() => { });
   return rules.mode === 'fixed_servers';
+}
+
+// Exit timezone (1.5): risk engines compare the browser clock's timezone with
+// the IP's location - a New York clock behind a Dutch exit is a classic proxy
+// tell. Ask a geo service THROUGH the workspace's own route (so it is the
+// real exit, not the proxy's listening address) and pin pages to that zone.
+const tzMeasured = new Map();   // wsId -> proxyRules the zone was measured for
+async function measureExitTimezone(wsId, ses, proxyRules) {
+  if (tzMeasured.get(wsId) === proxyRules) return;
+  tzMeasured.set(wsId, proxyRules);
+  let tz = '', cc = '';
+  for (let i = 0; i < 2 && !tz; i++) {
+    try {
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 12000);
+      // HTTPS (1.5): the lookup crosses the community exit - keep it sealed
+      const r = await ses.fetch('https://ipwho.is/?fields=success,country_code,timezone', { signal: ctl.signal, bypassCustomProtocolHandlers: true });
+      clearTimeout(t);
+      const j = await r.json();
+      if (j && j.success && j.timezone && j.timezone.id) { tz = String(j.timezone.id); cc = String(j.country_code || '').toUpperCase(); }
+    } catch { await new Promise(r => setTimeout(r, 3000)); }
+  }
+  const ws = store.getWorkspace(wsId);
+  if (!tz || !ws || !ws.proxy || !ws.proxy.enabled) { if (!tz) tzMeasured.delete(wsId); return; }
+  if (ws.proxy.timezone !== tz) {
+    ws.proxy.timezone = tz;
+    if (cc && !ws.proxy.country) ws.proxy.country = cc;
+    store.save();
+    try { require('./trust').refreshWorkspace(wsId); } catch { }
+  }
 }
 
 // Which workspace does this webContents belong to? Session objects don't

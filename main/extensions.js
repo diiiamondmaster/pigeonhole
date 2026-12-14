@@ -26,11 +26,17 @@ const { store } = require('./store');
 // ---- injected content scripts (packed with the app, read once at boot) ----
 const INJECT_DIR = path.join(__dirname, '..', 'app', 'inject');
 let VSC_SRC = '', ADS_SRC = '', GCN_SRC = '';
+const adsCss = new Map();        // wc.id -> insertCSS key of the current cosmetic sheet
+const adsCssHooked = new Set();
 function loadInjectSources() {
   try { VSC_SRC = fs.readFileSync(path.join(INJECT_DIR, 'videospeed.js'), 'utf8'); } catch (e) { console.error('[ext] videospeed.js missing', e.message); }
   try { ADS_SRC = fs.readFileSync(path.join(INJECT_DIR, 'adshield.js'), 'utf8'); } catch (e) { console.error('[ext] adshield.js missing', e.message); }
   try { GCN_SRC = fs.readFileSync(path.join(INJECT_DIR, 'gconsent.js'), 'utf8'); } catch (e) { console.error('[ext] gconsent.js missing', e.message); }
 }
+
+// helper scripts run in Pigeonhole's own isolated world (see trust.js)
+const { PH_WORLD } = require('./trust');
+const privacy = require('./privacy');
 
 // ===================== blocking lists =====================
 // Basic tier + Tracker Shield: analytics / ad beacons, deliberately
@@ -251,6 +257,17 @@ function applyToSession(ses, wsIdHint) {
 
   try {
     ses.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (details, cb) => {
+      // 1.5 privacy: plain HTTP never crosses a free community exit (the
+      // volunteer operator could read and rewrite it), and click-tracking
+      // parameters are dropped from page addresses before they are sent
+      try {
+        const up = privacy.httpsUpgrade(details.url, wsId);
+        if (up) return cb({ redirectURL: up });
+        if ((details.resourceType === 'mainFrame' || details.resourceType === 'subFrame') && store.state.settings.stripTracking !== false) {
+          const clean = privacy.stripTracking(details.url);
+          if (clean) return cb({ redirectURL: clean });
+        }
+      } catch { }
       if (details.resourceType === 'mainFrame') return cb({});
       const url = details.url;
       // Ad Shield first - its Basic tier is a superset of the tracker list,
@@ -319,16 +336,24 @@ async function injectForGuest(wc) {
     const tail = on
       ? VSC_SRC + ';window.__phVSC&&window.__phVSC.setEnabled(true);void 0'
       : 'window.__phVSC&&window.__phVSC.setEnabled(false);void 0';
-    try { await wc.executeJavaScript(tail, false); } catch { }
+    try { await wc.executeJavaScriptInIsolatedWorld(PH_WORLD, [{ code: tail }]); } catch { }
   }
   if (ADS_SRC) {
     const css = adshieldCssFor(origin);
-    try { await wc.executeJavaScript('(' + ADS_SRC + ')(' + JSON.stringify(css) + ');void 0', false); } catch { }
+    // 1.5: cosmetic rules go in through insertCSS - a stylesheet the page
+    // cannot see. The old <style id="ph-adshield"> element was readable by
+    // every page script: a marker that said "this is Pigeonhole".
+    try {
+      const prevKey = adsCss.get(wc.id);
+      if (prevKey) { adsCss.delete(wc.id); try { await wc.removeInsertedCSS(prevKey); } catch { } }
+      if (css) adsCss.set(wc.id, await wc.insertCSS(css));
+      if (!adsCssHooked.has(wc.id)) { adsCssHooked.add(wc.id); wc.on('did-start-navigation', (d) => { if (d && d.isMainFrame && !d.isSameDocument) adsCss.delete(wc.id); }); wc.once('destroyed', () => { adsCss.delete(wc.id); adsCssHooked.delete(wc.id); }); }
+    } catch { }
   }
   // Google consent wall: one pass at dom-ready, no state, no toggle needed
   // beyond the extension switch
   if (GCN_SRC && extEnabled('gconsent')) {
-    try { await wc.executeJavaScript(GCN_SRC + ';void 0', false); } catch { }
+    try { await wc.executeJavaScriptInIsolatedWorld(PH_WORLD, [{ code: GCN_SRC + ';void 0' }]); } catch { }
   }
 }
 

@@ -22,6 +22,11 @@ protocol.registerSchemesAsPrivileged([
 // pages use - calls keep working, the direct-UDP shortcut is gone.
 app.commandLine.appendSwitch('webrtc-ip-handling-policy', 'disable_non_proxied_udp');
 
+// browser trust: pages see a plain Google Chrome (UA, client hints,
+// window.chrome). Required before the store so userAgentFallback is in place
+// before any session exists.
+const trust = require('./trust');
+
 const { store } = require('./store');
 const { registerIpc } = require('./ipc');
 const { buildAppMenu, buildGuestMenu } = require('./menus');
@@ -39,6 +44,18 @@ const netwatch = require('./netwatch');
 const applock = require('./applock');
 const traffic = require('./traffic');
 const permissions = require('./permissions');
+trust.setResolver((wsId) => {
+  const w = (wsId && store.getWorkspace(wsId)) || {};
+  const p = w.proxy && w.proxy.enabled ? w.proxy : null;
+  // 1.5 device profile (created + saved the first time a workspace needs it)
+  let fp = null;
+  if (wsId && store.getWorkspace(wsId)) {
+    const had = !!w.fp;
+    fp = require('./fingerprint').cfgFor(w, { globalOn: store.state.settings.fpProtect !== false, mobile: !!w.mobile, denied: store.state.settings.permissionsDenied || {} });
+    if (!had) store.save();
+  }
+  return { userAgent: w.userAgent || '', timezone: (p && p.timezone) || w.timezone || '', mobile: !!w.mobile, fp };
+});
 const IS_DEV = !!process.env.PH_DEV || !!process.argv.includes('--dev');
 // test hatch (E2E only): software rendering without the GPU process - two
 // concurrent app instances (the LAN sync suite) exhaust the sandbox's GPU
@@ -194,8 +211,22 @@ function sessionForPartition(partition) {
   return ses;
 }
 
+// TLS interception by a free-pool exit (seen in the wild 2026-12-14: an exit
+// presenting its own CA for signup.aws.amazon.com). Chromium refuses the page;
+// we also ban the exit and move the workspace to another one.
+app.on('certificate-error', (event, wc, url, error, cert, callback) => {
+  callback(false);   // never accept (the default as well - explicit here)
+  try {
+    const wsId = wsIdOfWebContents(wc);
+    const ws = wsId && store.getWorkspace(wsId);
+    if (ws && ws.proxy && ws.proxy.enabled && ws.proxy.mode === 'auto') pool.reportMitm(wsId).catch(() => { });
+  } catch { }
+});
+
 app.on('web-contents-created', (_ev, wc) => {
   if (!isGuestOf(wc)) return;
+  // first, before the guest's first navigation commits
+  try { trust.guard(wc, wsIdOfWebContents(wc)); } catch { }
 
   // partitions created implicitly by <webview> tags need the internal
   // protocol + download handling + extension wiring attached as well.
@@ -234,6 +265,7 @@ app.on('web-contents-created', (_ev, wc) => {
   wc.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
     try { applock.noteActivity(); } catch { }
+    try { pool.noteActivity(wsIdOfWebContents(wc)); } catch { }
     const act = mapShortcut(input);
     if (act && mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('ph-event', { type: 'shortcut', payload: act });
@@ -274,11 +306,13 @@ app.on('web-contents-created', (_ev, wc) => {
   wc.on('input-event', (_ev, input) => {
     if (input.type === 'mouseWheel' || input.type === 'mouseDown') {
       try { applock.noteActivity(); } catch { }
+      try { pool.noteActivity(wsIdOfWebContents(wc)); } catch { }
     }
   });
   wc.on('dom-ready', () => {
-    try { wc.executeJavaScript(GUEST_WHEEL_ZOOM_SCRIPT, false); } catch { }
-    try { wc.executeJavaScript(GUEST_MIDCLICK_SCRIPT, false); } catch { }
+    // isolated world: the page never sees our listeners' globals
+    try { wc.executeJavaScriptInIsolatedWorld(trust.PH_WORLD, [{ code: GUEST_WHEEL_ZOOM_SCRIPT }]).catch(() => { }); } catch { }
+    try { wc.executeJavaScriptInIsolatedWorld(trust.PH_WORLD, [{ code: GUEST_MIDCLICK_SCRIPT }]).catch(() => { }); } catch { }
   });
   let lastWheelZoomAt = 0;
   wc.on('console-message', (...args) => {
@@ -428,6 +462,7 @@ function createWindow() {
   // the preload listener is installed before page scripts run, so a replay
   // after did-finish-load is always received
   mainWindow.webContents.on('did-finish-load', flushPhEventBacklog);
+  mainWindow.webContents.on('did-finish-load', () => { trust.learnFrom(mainWindow.webContents).catch(() => { }); });
   mainWindow.webContents.on('did-finish-load', () => bootMark('did-finish-load'));
   // dom-ready splits the page's HTML+CSS+sync-script eval from the full load
   // event; together with the preload marks it completes the spawn-vs-parse
@@ -631,6 +666,7 @@ app.whenReady().then(async () => {
 
   // free proxy pool: load the cached verified exits and warm/refresh as needed
   pool.init();
+  try { require('./tailscale').init(store, (type, payload) => emitPhEvent(type, payload)); } catch { }
   // one-time upgrade: existing never-configured workspaces get pool exits
   pool.migrate().catch(() => { });
   bootMark('pool-ready');

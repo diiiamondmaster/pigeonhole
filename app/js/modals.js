@@ -461,8 +461,12 @@ export async function settingsModal(activeTab = 'general') {
         buildSyncSection())),
 
     privacy: () => el('div', {},
+      section('Privacy protections',
+        toggleRow('Device profiles (fingerprint protection)', 'Every workspace looks like its own ordinary computer to sites - and the same one on every visit. Per-workspace switches and per-site exceptions live in each workspace\u2019s settings.', st.fpProtect !== false, async (v) => { await PH().settings.set({ fpProtect: v }); }),
+        toggleRow('Remove tracking tags from links', 'Drops click and campaign identifiers (utm_\u2026, fbclid, gclid, msclkid, \u2026) from page addresses before they are sent. Pages load the same.', st.stripTracking !== false, async (v) => { await PH().settings.set({ stripTracking: v }); }),
+        toggleRow('HTTPS only on free proxy exits', 'Plain http:// pages are upgraded to https:// in workspaces on the free pool - a volunteer exit operator could read and change unencrypted pages. A site with no HTTPS will not load there; allow it per workspace or use Direct.', st.httpsOnlyPool !== false, async (v) => { await PH().settings.set({ httpsOnlyPool: v }); })),
       section('What Pigeonhole stores',
-        el('p', { style: { fontSize: '12px', color: 'var(--text-dim)', lineHeight: '1.65' }, text: 'Everything lives on this computer, in the app data folder: one state file (workspaces, settings, vault) plus one isolated browser profile per workspace. The app itself makes no network requests except loading the pages you visit - and one background check of the GitHub Releases feed (api.github.com) that powers the built-in updater. There is no telemetry, no analytics, no account.' }),
+        el('p', { style: { fontSize: '12px', color: 'var(--text-dim)', lineHeight: '1.65' }, text: 'Everything lives on this computer, in the app data folder: one state file (workspaces, settings, vault) plus one isolated browser profile per workspace. No telemetry, no analytics, no account. Besides the pages you visit, the app itself talks to: GitHub (update checks and downloads), the public proxy lists and their test targets (Google, Cloudflare, AWS sign-up/sign-in pages) when the free pool is in use - from your own connection, so those sites see that you test proxies - ip-api.com (country/timezone of candidate proxies, plain HTTP, no browsing data), and Tailscale\u2019s servers when you use a Tailscale exit.' }),
         st.vaultEncrypted
           ? el('div', { class: 'pill success', text: 'Passwords encrypted with the OS credential store' })
           : el('div', { class: 'pill danger', text: 'OS credential store unavailable - vault stored in plain text' })),
@@ -535,7 +539,7 @@ export async function wsSettingsModal(wsId, opts = {}) {
   // three routing modes: direct (own IP), auto (free pool exit, managed by
   // Pigeonhole), custom (user-supplied proxy). Legacy configs without a mode
   // field count as custom.
-  let mode = p.mode === 'auto' ? 'auto' : (p.enabled ? 'custom' : 'direct');
+  let mode = p.mode === 'auto' ? 'auto' : (p.enabled && p.source === 'tailscale' ? 'tailscale' : (p.enabled ? 'custom' : 'direct'));
   let scheme = p.scheme === 'http' ? 'http' : 'socks5';
   const hostIn = el('input', { class: 'input mono', placeholder: 'proxy host, e.g. 127.0.0.1 or nl.proxy.io', value: p.host || '' });
   const portIn = el('input', { class: 'input mono', placeholder: '1080', value: p.port || '' });
@@ -606,9 +610,15 @@ export async function wsSettingsModal(wsId, opts = {}) {
     const cur = (S.workspaces().find(x => x.id === w.id) || {}).proxy;
     exitChip.className = 'net-chip ' + (cur && cur.enabled ? 'proxy' : 'direct');
     if (cur && cur.enabled && cur.mode === 'auto') {
-      exitChip.lastChild.textContent = cur.country
+      const t = cur.trust;
+      const trustTxt = !t ? ' · reputation not checked yet'
+        : (t.aws === false || t.google === false) ? ` · refused by ${[t.aws === false && 'AWS', t.google === false && 'Google'].filter(Boolean).join(' & ')}`
+        : (t.aws || t.google) ? ` · trusted by ${[t.aws && 'AWS', t.google && 'Google'].filter(Boolean).join(' & ')}` : ' · reputation unknown (slow exit)';
+      exitChip.lastChild.textContent = (cur.country
         ? `Auto exit · ${cur.country} · ${cur.scheme.toUpperCase()} ${cur.host}:${cur.port} · ${cur.latencyMs || '?'} ms`
-        : `Auto exit · ${cur.scheme.toUpperCase()} ${cur.host}:${cur.port} · ${cur.latencyMs || '?'} ms`;
+        : `Auto exit · ${cur.scheme.toUpperCase()} ${cur.host}:${cur.port} · ${cur.latencyMs || '?'} ms`) + trustTxt;
+    } else if (cur && cur.enabled && cur.source === 'tailscale') {
+      exitChip.lastChild.textContent = `Tailscale exit \u00b7 ${cur.exitName || 'your device'}`;
     } else if (cur && cur.enabled) {
       exitChip.lastChild.textContent = `Routed via ${cur.scheme.toUpperCase()} ${cur.host}:${cur.port}`;
     } else {
@@ -624,7 +634,7 @@ export async function wsSettingsModal(wsId, opts = {}) {
       const monTxt = mon.sweeps > 0
         ? `monitoring every ${Math.max(1, Math.round((mon.everyMs || 45000) / 1000))}s · ${mon.rotations} auto-swap${mon.rotations === 1 ? '' : 's'} this session`
         : 'monitoring warming up…';
-      poolStat.textContent = `Free pool: ${s.usable != null ? s.usable + ' ready' : s.verified} of ${s.verified} verified exits · ${age} · ${monTxt}` +
+      poolStat.textContent = `Free pool: ${s.usable != null ? s.usable + ' ready' : s.verified} of ${s.verified} verified exits${s.trusted != null ? ` (${s.trusted} trusted by strict sites)` : ''} · ${age} · ${monTxt}` +
         (s.phase && s.phase !== 'idle' ? ' · checking…' : '');
     } catch { poolStat.textContent = ''; }
   };
@@ -671,13 +681,240 @@ export async function wsSettingsModal(wsId, opts = {}) {
     }
   });
   regionSel.addEventListener('change', () => { if (mode === 'auto') goAuto(regionSel.value); });
+
+  // ---- 1.5: lock, find-for-site, exit browser ----
+  const KIND_TXT = { residential: 'Home', mobile: 'Mobile', datacenter: 'Datacenter' };
+  const lockBox = el('input', { type: 'checkbox' });
+  const lockRow = el('label', { class: 'row', style: { gap: '6px', alignItems: 'center', fontSize: '12px', cursor: 'pointer', marginBottom: '6px' }, title: 'While locked, Pigeonhole never swaps this exit on its own - use it for sign-ups and other sessions that must keep one IP. A hostile exit is still replaced.' },
+    lockBox, el('span', { text: 'Lock this exit - no automatic swaps (sign-ups, banking, anything session-sensitive)' }));
+  lockBox.addEventListener('change', async () => {
+    await PH().pool.setPrefs(w.id, { locked: lockBox.checked });
+    toast({ title: lockBox.checked ? 'Exit locked' : 'Exit unlocked', sub: lockBox.checked ? 'This workspace keeps its exit until you change it.' : 'Pigeonhole may swap the exit again when it dies or a better one shows up.', ic: 'check', timeout: 4000 });
+  });
+  const findOut = el('div', { class: 'hint', style: { marginTop: '4px', minHeight: '14px' } });
+  const findBtn = el('button', {
+    class: 'btn btn-sm accent', html: icon('globe', 13) + ' Find an exit for this site',
+    title: 'Tests exits against the page open in this workspace, in the background, and switches only to one the site accepts. The winner is remembered for next time.',
+    onclick: async () => {
+      const url = Tabs.currentTab(w.id)?.url || '';
+      if (!/^https?:/i.test(url)) { findOut.textContent = 'Open the site in this workspace first, then try again.'; return; }
+      let host = ''; try { host = new URL(url).hostname; } catch { }
+      findBtn.disabled = true; findOut.textContent = `Testing exits against ${host}\u2026 your current page is untouched until one passes.`;
+      try {
+        const r = await PH().pool.find(w.id, url);
+        if (r.ok) {
+          findOut.textContent = r.kept ? `Your current exit already works for ${host}.` : `Found one after ${r.tested} test${r.tested === 1 ? '' : 's'}: ${r.exit.country || '??'} ${KIND_TXT[r.exit.kind] || ''} ${r.exit.host} - switched and remembered for ${host}.`;
+          await renderExit(); renderBrowser();
+        } else findOut.textContent = `None of the ${r.tested} exits tested were accepted by ${host}. Try again in a few minutes - the pool keeps topping up.`;
+      } catch (e) { findOut.textContent = String(e.message || e).slice(0, 120); }
+      findBtn.disabled = false;
+    }
+  });
+
+  // exit browser: filters (saved per workspace) + a ranked, clickable list
+  const fSite = el('select', { class: 'input', style: { width: 'auto' } });
+  const fCountries = el('input', { class: 'input mono', placeholder: 'only: US,CA', title: 'Only these countries (ISO codes)', style: { width: '120px' } });
+  const fExclude = el('input', { class: 'input mono', placeholder: 'never: IN,BR', title: 'Never these countries (ISO codes)', style: { width: '120px' } });
+  const fKind = el('select', { class: 'input', style: { width: 'auto' } },
+    ...[['', 'Any type'], ['resmobile', 'Home + mobile'], ['residential', 'Home only'], ['mobile', 'Mobile only']].map(([v, t]) => el('option', { value: v, text: t })));
+  const fSpeed = el('select', { class: 'input', style: { width: 'auto' } },
+    ...[[0, 'Any speed'], [600, '< 600 ms'], [1200, '< 1.2 s'], [2500, '< 2.5 s']].map(([v, t]) => el('option', { value: String(v), text: t })));
+  const addSiteIn = el('input', { class: 'input mono', placeholder: '+ test another site, e.g. reddit.com (Enter)', style: { flex: '1', minWidth: '220px' } });
+  const listBox = el('div', { class: 'exit-list', style: { maxHeight: '260px', overflowY: 'auto', marginTop: '8px', border: '1px solid var(--border, rgba(127,127,127,.25))', borderRadius: '8px' } });
+  const listHint = el('div', { class: 'hint', style: { marginTop: '4px' } });
+  let siteDefs = [];
+  const mark = (ok) => ok === true ? '\u2713' : ok === false ? '\u2717' : '\u00b7';
+  const markColor = (ok) => ok === true ? 'var(--success)' : ok === false ? 'var(--danger)' : 'var(--text-faint)';
+  const saveFilter = async () => {
+    await PH().pool.setPrefs(w.id, { filter: { site: fSite.value, countries: fCountries.value, exclude: fExclude.value, kind: fKind.value, maxMs: Number(fSpeed.value) } });
+    renderBrowser();
+  };
+  [fSite, fKind, fSpeed].forEach(x => x.addEventListener('change', saveFilter));
+  [fCountries, fExclude].forEach(x => x.addEventListener('change', saveFilter));
+  addSiteIn.addEventListener('keydown', async (e) => {
+    if (e.key !== 'Enter' || !addSiteIn.value.trim()) return;
+    try { siteDefs = await PH().pool.addSite(addSiteIn.value.trim()); addSiteIn.value = ''; await loadSites(); toast({ title: 'Site added to the exit tests', sub: 'Exits are tested against it as the pool refreshes.', ic: 'check', timeout: 4000 }); }
+    catch (err) { toast({ title: 'Could not add that site', sub: String(err.message || err), ic: 'warn' }); }
+  });
+  const loadSites = async () => {
+    siteDefs = await PH().pool.sites();
+    const keep = fSite.value;
+    fSite.replaceChildren(el('option', { value: '', text: 'Works for: any site' }), ...siteDefs.map(x => el('option', { value: x.id, text: 'Works for: ' + x.label })));
+    fSite.value = keep;
+  };
+  const passesFilter = (x) => {
+    const inc = fCountries.value.toUpperCase().split(/[\s,;]+/).filter(Boolean), exc = fExclude.value.toUpperCase().split(/[\s,;]+/).filter(Boolean);
+    if (fSite.value && x.sites[fSite.value] !== true) return false;
+    if (inc.length && !inc.includes(x.country)) return false;
+    if (exc.length && exc.includes(x.country)) return false;
+    if (fKind.value === 'residential' && x.kind !== 'residential') return false;
+    if (fKind.value === 'resmobile' && !['residential', 'mobile'].includes(x.kind)) return false;
+    if (fKind.value === 'mobile' && x.kind !== 'mobile') return false;
+    if (Number(fSpeed.value) && x.ms > Number(fSpeed.value)) return false;
+    return true;
+  };
+  const renderBrowser = async () => {
+    let rows = [];
+    try { rows = await PH().pool.list(); } catch { }
+    const cur = (S.workspaces().find(x => x.id === w.id) || {}).proxy;
+    const curKey = cur && cur.enabled ? `${cur.host}:${cur.port}` : '';
+    const shown = rows.filter(passesFilter).slice(0, 60);
+    const head = el('div', { class: 'exit-row exit-head' }, ...['', 'Type', 'Speed', 'Up', ...siteDefs.map(x => x.short || x.label), 'Used by', ''].map(t => el('span', { text: t })));
+    listBox.style.setProperty('--exit-sites', String(siteDefs.length || 1));
+    listBox.replaceChildren(head, ...shown.map(x => el('div', { class: 'exit-row' + (x.key === curKey ? ' current' : '') + (x.cooling ? ' cooling' : ''), title: `${x.protocol.toUpperCase()} ${x.key}${x.cooling ? ' - cooling (missed a check, re-testing)' : ''}` },
+      el('span', { class: 'mono', text: x.country || '??' }),
+      el('span', { text: KIND_TXT[x.kind] || '?' }),
+      el('span', { text: x.ms ? x.ms + ' ms' : '?' }),
+      el('span', { text: x.upMin >= 60 ? Math.round(x.upMin / 60) + ' h' : x.upMin + ' m' }),
+      ...siteDefs.map(sd => el('span', { text: mark(x.sites[sd.id]), style: { color: markColor(x.sites[sd.id]), fontWeight: 600 } })),
+      el('span', { text: x.key === curKey ? 'this one' : (x.usedBy ? 'Ws ' + x.usedBy : '') }),
+      x.key === curKey || x.usedBy ? el('span') : el('button', {
+        class: 'btn btn-sm', text: 'Use', onclick: async () => {
+          try { await PH().pool.use(w.id, x.key); await renderExit(); renderBrowser(); toast({ title: `Workspace ${w.num} now exits via ${x.country || '??'} ${KIND_TXT[x.kind] || ''}`, sub: x.key, ic: 'check', type: 'success', timeout: 4000 }); }
+          catch (e) { toast({ title: 'Could not switch', sub: String(e.message || e), ic: 'warn' }); renderBrowser(); }
+        }
+      }))));
+    listHint.textContent = `${shown.length} of ${rows.length} exits match \u00b7 \u2713 accepted \u00b7 \u2717 refused \u00b7 \u00b7 not tested yet \u00b7 filters are saved for this workspace and steer automatic picks too.`;
+  };
+  const browser = el('div', { style: { display: 'none', marginTop: '8px' } },
+    el('div', { class: 'row', style: { flexWrap: 'wrap', gap: '6px', alignItems: 'center' } }, fSite, fKind, fSpeed),
+    el('div', { class: 'row', style: { flexWrap: 'wrap', gap: '6px', alignItems: 'center', marginTop: '6px' } }, fCountries, fExclude, addSiteIn),
+    listBox, listHint);
+  const browseBtn = el('button', {
+    class: 'btn btn-sm', html: icon('search', 13) + ' Browse exits',
+    onclick: async () => {
+      const open = browser.style.display === 'none';
+      browser.style.display = open ? '' : 'none';
+      if (open) { await loadSites(); await renderBrowser(); }
+    }
+  });
+  (async () => {
+    try {
+      const pr = await PH().pool.prefs(w.id);
+      lockBox.checked = !!(pr && pr.locked);
+      const f = (pr && pr.filter) || {};
+      await loadSites();
+      fSite.value = f.site || ''; fCountries.value = f.countries || ''; fExclude.value = f.exclude || '';
+      fKind.value = f.kind || ''; fSpeed.value = String(f.maxMs || 0);
+    } catch { }
+  })();
   const autoPanel = el('div', { style: { display: mode === 'auto' ? '' : 'none', marginTop: '10px' } },
     el('div', { class: 'row', style: { marginBottom: '8px', flexWrap: 'wrap', gap: '8px', alignItems: 'center' } },
       exitChip, rotateBtn),
     el('div', { class: 'row', style: { marginBottom: '6px', flexWrap: 'wrap', gap: '8px', alignItems: 'center' } },
       el('span', { class: 'hint', style: { margin: '0' }, text: 'Prefer a region:' }), regionSel),
+    lockRow,
+    el('div', { class: 'row', style: { flexWrap: 'wrap', gap: '8px', alignItems: 'center' } }, findBtn, browseBtn),
+    findOut,
+    browser,
     poolStat,
     el('div', { class: 'hint', style: { marginTop: '6px' }, text: 'Pigeonhole picks a verified community proxy, watches it continuously (latency, reliability and your own page loads feed its score) and swaps it in the background when it dies or a clearly better one shows up - pages never reload mid-swap. Community exits are run by volunteers: HTTPS stays end-to-end encrypted, but the operator sees plain-HTTP traffic and the exit IP.' }));
+
+  // ---- 1.5 Tailscale panel: one of your own exit nodes, PC untouched ----
+  const tsBody = el('div', {});
+  let tsTimer = null, tsSig = '', tsPending = null;   // pending sign-in link survives re-renders
+  const tsHint = (t) => el('div', { class: 'hint', text: t });
+  const tsAdmin = () => el('button', { class: 'btn btn-sm btn-ghost', text: 'Open Tailscale admin console', onclick: () => PH().tailscale.openExternal('https://login.tailscale.com/admin/machines') });
+  const tsDetails = (st) => {
+    const lines = [st.backendState ? 'State: ' + st.backendState : '', ...(st.health || []).map(h => 'Tailscale says: ' + h), st.lastError ? 'Last error: ' + st.lastError : ''].filter(Boolean);
+    return lines.length ? el('details', { style: { marginTop: '8px' } }, el('summary', { class: 'hint', style: { cursor: 'pointer' }, text: 'Details' }),
+      el('div', { class: 'hint mono', style: { whiteSpace: 'pre-wrap', userSelect: 'text' }, text: [...lines, ...(st.log || []).map(l => '  ' + l)].join('\n') })) : null;
+  };
+  const tsSignIn = async (fresh) => {
+    const r = await PH().tailscale.login(!!fresh);
+    if (r.url) { tsPending = { url: r.url, qr: r.qr || '', at: Date.now() }; PH().tailscale.openExternal(r.url); }
+    else if (r.error) tsPending = { error: r.error, at: Date.now() };
+    tsSig = ''; tsRender();
+  };
+  const tsRender = async () => {
+    let st;
+    try { st = await PH().tailscale.status(); } catch (e) { st = { installed: true, phase: 'error', error: String(e.message || e) }; }
+    const cur = (S.workspaces().find(x => x.id === w.id) || {}).proxy;
+    const routed = !!(cur && cur.enabled && cur.source === 'tailscale');
+    // re-render only when something visible changed (the old 4-second
+    // repaint wiped the sign-in link and made it look like nothing happened)
+    const sig = JSON.stringify([st.phase, st.backendState, st.health, st.lastError, routed, (st.devices || []).map(x => [x.name, x.online, x.active, x.exitOption]), tsPending && (tsPending.url || tsPending.error)]);
+    if (sig === tsSig) return;
+    tsSig = sig;
+    if (st.phase !== 'needs-login') tsPending = null;
+    if (!st.installed) {
+      tsBody.replaceChildren(tsHint(st.phase === 'unsupported' ? 'Tailscale exits are Windows-only for now.' : 'Tailscale is not installed on this PC. Install it (free) - Pigeonhole only borrows its program files; your PC does not have to be connected or routed.'),
+        st.phase === 'unsupported' ? null : el('button', { class: 'btn btn-sm accent', style: { marginTop: '8px' }, text: 'Get Tailscale', onclick: () => PH().tailscale.openExternal('https://tailscale.com/download/windows') }));
+      return;
+    }
+    if (st.phase === 'needs-login') {
+      const kids = [tsHint('Pigeonhole runs its own private Tailscale device ("pigeonhole-\u2026"), proxy-only: only workspaces you route here use it, your PC\u2019s connection stays as it is, and nothing can connect in to it. Sign it in to your tailnet once.')];
+      if (tsPending && tsPending.url) {
+        kids.push(el('div', { class: 'ts-wait' },
+          el('div', { style: { fontWeight: 600, fontSize: '12.5px' }, text: 'Waiting for you to approve the sign-in\u2026' }),
+          tsHint('The Tailscale page opened in your normal browser. Sign in there and press Connect. This panel moves on by itself within a few seconds - no need to click again. On a phone? Scan the code.'),
+          tsPending.qr ? el('img', { src: tsPending.qr, width: 128, height: 128, style: { marginTop: '6px', imageRendering: 'pixelated', background: '#fff', borderRadius: '6px' } }) : null,
+          el('div', { class: 'hint mono', style: { marginTop: '4px', userSelect: 'text', wordBreak: 'break-all' }, text: tsPending.url }),
+          el('div', { class: 'row', style: { gap: '6px', marginTop: '6px' } },
+            el('button', { class: 'btn btn-sm', text: 'Open the sign-in page again', onclick: () => PH().tailscale.openExternal(tsPending.url) }),
+            el('button', { class: 'btn btn-sm btn-ghost', text: 'Start over with a new link', onclick: () => tsSignIn(true) }))));
+      } else {
+        if (tsPending && tsPending.error) kids.push(el('div', { class: 'pill danger', style: { marginTop: '8px' }, text: tsPending.error }));
+        kids.push(el('button', { class: 'btn btn-sm accent', style: { marginTop: '8px' }, text: 'Sign in Pigeonhole\u2019s Tailscale device', onclick: async (e) => { e.currentTarget.disabled = true; e.currentTarget.textContent = 'Asking Tailscale for a sign-in link\u2026'; await tsSignIn(false); } }));
+      }
+      kids.push(tsDetails(st));
+      tsBody.replaceChildren(...kids);
+      return;
+    }
+    if (st.phase === 'needs-approval') {
+      tsBody.replaceChildren(
+        el('div', { class: 'pill accent', text: 'Signed in - waiting for approval in your tailnet' }),
+        tsHint(`Your tailnet requires new devices to be approved. In the Tailscale admin console -> Machines, find "${st.self && st.self.name || 'pigeonhole-\u2026'}" and choose Approve. This panel continues by itself.`),
+        el('div', { class: 'row', style: { gap: '6px', marginTop: '6px' } }, tsAdmin()), tsDetails(st));
+      return;
+    }
+    if (st.phase === 'stopped') {
+      tsBody.replaceChildren(tsHint('Pigeonhole\u2019s Tailscale device is signed in but not connected.'),
+        el('button', { class: 'btn btn-sm accent', style: { marginTop: '8px' }, text: 'Connect', onclick: async (e) => { e.currentTarget.disabled = true; await PH().tailscale.connect(); tsSig = ''; tsRender(); } }), tsDetails(st));
+      return;
+    }
+    if (st.phase !== 'running') {
+      tsBody.replaceChildren(tsHint(st.phase === 'error' ? `Tailscale could not start: ${st.error || 'unknown error'}` : 'Connecting to your tailnet\u2026'), tsDetails(st));
+      return;
+    }
+    const exits = st.exits || [];
+    const list = exits.length ? exits.map(x => el('div', { class: 'ts-exit' + (x.active && routed ? ' current' : '') },
+      el('span', { class: 'ts-dot ' + (x.online ? 'on' : 'off') }),
+      el('span', { class: 'grow', text: x.name }),
+      el('span', { class: 'hint', style: { margin: 0 }, text: [x.os, x.online ? '' : 'offline'].filter(Boolean).join(' \u00b7 ') }),
+      x.active && routed ? el('span', { class: 'pill success', text: 'In use' }) : el('button', {
+        class: 'btn btn-sm', text: 'Use', disabled: !x.online, onclick: async (e) => {
+          e.currentTarget.disabled = true;
+          try {
+            await PH().tailscale.use(w.id, x.ip, x.name);
+            await S.refresh(); bus.emit('chrome-updated'); renderExit();
+            toast({ title: `Workspace ${w.num} now exits through ${x.name}`, sub: 'Through Pigeonhole\u2019s private Tailscale device - your PC\u2019s own route is unchanged.' + (exits.length > 1 ? ' Other Tailscale workspaces share this exit.' : ''), type: 'success', ic: 'check', timeout: 6000 });
+          } catch (err) { toast({ title: 'Could not use that exit', sub: String(err.message || err).slice(0, 160), ic: 'warn', timeout: 8000 }); }
+          tsSig = ''; tsRender();
+        }
+      }))) : [tsHint('Signed in, but no device in your tailnet offers itself as an exit node yet. On the phone or server: Tailscale -> "Run as exit node", then approve it in the admin console (Machines -> \u2026 -> Edit route settings -> Use as exit node).'), el('div', { style: { marginTop: '6px' } }, tsAdmin())];
+    // every device in the tailnet, so a phone that is online but not offered
+    // as an exit node is visible (and explained) instead of just missing
+    const others = (st.devices || []).filter(d => !d.exitOption);
+    const devList = others.length ? el('details', { style: { marginTop: '8px' }, open: !exits.length },
+      el('summary', { class: 'hint', style: { cursor: 'pointer' }, text: `Other devices in your tailnet (${others.length}) - not available as exit nodes` }),
+      ...others.map(d => el('div', { class: 'ts-exit', style: { opacity: 0.75 } },
+        el('span', { class: 'ts-dot ' + (d.online ? 'on' : 'off') }), el('span', { class: 'grow', text: d.name }),
+        el('span', { class: 'hint', style: { margin: 0 }, text: [d.os, d.online ? 'online' : 'offline'].filter(Boolean).join(' \u00b7 ') }))),
+      tsHint('To use one of these: on that device turn on Tailscale \u2192 "Run as exit node" (Android: Exit node \u2192 Run as exit node), then in the admin console \u2192 Machines \u2192 \u2026 \u2192 Edit route settings \u2192 tick "Use as exit node". It appears above within seconds.'),
+      el('div', { style: { marginTop: '4px' } }, tsAdmin())) : null;
+    tsBody.replaceChildren(
+      el('div', { class: 'pill success', style: { marginBottom: '6px' }, text: `Connected as ${st.self ? st.self.name : 'Pigeonhole'}${st.tailnet ? ' \u00b7 ' + st.tailnet : ''}` }),
+      tsHint(exits.length ? 'Pick an exit node:' : 'Exit nodes:'),
+      ...list,
+      devList,
+      st.current ? el('button', { class: 'btn btn-sm btn-ghost', style: { marginTop: '6px' }, text: `Stop using ${st.current.name}`, title: 'Tailscale-routed workspaces go back to Direct', onclick: async () => { await PH().tailscale.clearExit(); await S.refresh(); bus.emit('chrome-updated'); renderExit(); tsSig = ''; tsRender(); } }) : null,
+      tsHint('One exit at a time is shared by all Tailscale-routed workspaces. Exits on a phone use its mobile data.'),
+      el('button', { class: 'btn btn-sm btn-ghost', style: { marginTop: '6px' }, text: 'Sign Pigeonhole\u2019s device out', onclick: async () => { await PH().tailscale.logout(); tsSig = ''; tsRender(); } }),
+      tsDetails(st));
+  };
+  const tsPanel = el('div', { style: { display: mode === 'tailscale' ? '' : 'none', marginTop: '10px' } }, tsBody);
+  const tsWatch = () => { clearInterval(tsTimer); if (mode === 'tailscale') { tsSig = ''; tsRender(); tsTimer = setInterval(() => { if (!document.body.contains(tsPanel)) { clearInterval(tsTimer); return; } tsRender(); }, 3000); } };
 
   // ---- custom panel (the classic fields) ----
   const schemeSeg = el('div', { class: 'seg span2' }, [['socks5', 'SOCKS5'], ['http', 'HTTP']].map(([k, l]) =>
@@ -688,7 +925,7 @@ export async function wsSettingsModal(wsId, opts = {}) {
   const proxyFields = el('div', { class: 'proxy-grid', style: { display: mode === 'custom' ? '' : 'none' } }, schemeSeg, hostIn, portIn, userIn, passIn, bypassIn);
 
   // ---- mode segment ----
-  const modeSeg = el('div', { class: 'seg', style: { marginBottom: '12px' } }, [['direct', 'Direct'], ['auto', 'Auto (free pool)'], ['custom', 'Custom']].map(([k, l]) =>
+  const modeSeg = el('div', { class: 'seg', style: { marginBottom: '12px' } }, [['direct', 'Direct'], ['auto', 'Auto (free pool)'], ['tailscale', 'Tailscale exit'], ['custom', 'Custom']].map(([k, l]) =>
     el('button', {
       id: 'mode-' + k, class: mode === k ? 'on accent' : '', text: l,
       onclick: async () => {
@@ -697,6 +934,8 @@ export async function wsSettingsModal(wsId, opts = {}) {
         [...modeSeg.children].forEach(b => { b.classList.toggle('on', b.id === 'mode-' + k); b.classList.toggle('accent', b.classList.contains('on')); });
         proxyFields.style.display = mode === 'custom' ? '' : 'none';
         autoPanel.style.display = mode === 'auto' ? '' : 'none';
+        tsPanel.style.display = mode === 'tailscale' ? '' : 'none';
+        tsWatch();
         refreshDupWarn();
         if (k === 'auto') { await goAuto(); }
         if (k === 'direct') {
@@ -712,6 +951,7 @@ export async function wsSettingsModal(wsId, opts = {}) {
     el('div', { style: { fontSize: '11px', color: 'var(--text-faint)', marginBottom: '10px' }, text: 'Direct keeps your own IP. Auto exits through a free community proxy that Pigeonhole picks, verifies and heals. Custom routes through your own proxy.' }),
     modeSeg,
     autoPanel,
+    tsPanel,
     proxyFields,
     el('div', { class: 'row', style: { marginTop: '10px', flexWrap: 'wrap', gap: '8px', alignItems: 'center' } },
       testIpBtn,
@@ -720,6 +960,7 @@ export async function wsSettingsModal(wsId, opts = {}) {
     dupWarn,
     el('div', { class: 'hint', style: { marginTop: '8px' }, text: 'Applies immediately and reloads the open tab. Custom proxies: SOCKS5 or HTTP, credentials stored encrypted like the vault; bypass list follows Chromium rules (leave empty for just <local>).' }));
   if (mode === 'auto') { renderExit(); }
+  tsWatch();
   renderPoolStat();
   loadRegions();
   refreshDupWarn();
@@ -746,6 +987,60 @@ export async function wsSettingsModal(wsId, opts = {}) {
     el('div', { class: 'row', style: { marginTop: '8px', flexWrap: 'wrap', gap: '8px', alignItems: 'center' } },
       uaReset,
       el('span', { class: 'hint', style: { margin: '0' }, text: 'Applies on Save - the open tab reloads so the new identity is sent immediately.' })));
+
+  // ---------- 1.5 mobile mode ----------
+  const mobBox = el('input', { type: 'checkbox' });
+  mobBox.checked = !!w.mobile;
+  mobBox.addEventListener('change', async () => {
+    await PH().workspaces.setMobile(w.id, mobBox.checked);
+    await S.refresh(); bus.emit('chrome-updated');
+    try { Tabs.reload(w.id); } catch { }
+    toast({ title: mobBox.checked ? `Workspace ${w.num} now presents as a phone` : `Workspace ${w.num} is back to desktop`, sub: mobBox.checked ? 'Android Chrome identity, mobile client hints, phone-sized touch screen. The open tab reloaded.' : 'The open tab reloaded with the desktop identity.', type: 'success', ic: 'check', timeout: 5000 });
+  });
+  // 1.5 device profile
+  const fpBox = el('input', { type: 'checkbox' });
+  fpBox.checked = !(w.fp && w.fp.on === false);
+  const fpOffList = el('div', { style: { marginTop: '6px' } });
+  const curHost = (() => { try { const u = Tabs.currentTab(w.id)?.url || ''; return /^https?:/i.test(u) ? new URL(u).hostname.replace(/^www\./, '') : ''; } catch { return ''; } })();
+  const renderFpOff = (off) => {
+    fpOffList.replaceChildren(
+      ...(off || []).map(h => el('span', { class: 'pill', style: { marginRight: '6px', display: 'inline-flex', gap: '4px', alignItems: 'center' } }, el('span', { text: 'off on ' + h }),
+        el('button', { class: 'icon-btn sm', html: icon('close', 11), title: 'Protect this site again', onclick: async () => { const r = await PH().workspaces.fingerprint(w.id, { removeOff: h }); renderFpOff(r.off); try { Tabs.reload(w.id); } catch { } } }))),
+      curHost && !(off || []).includes(curHost) ? el('button', { class: 'btn btn-sm btn-ghost', text: `Turn off for ${curHost}`, title: 'If this site misbehaves with the device profile, show it the real values instead', onclick: async () => { const r = await PH().workspaces.fingerprint(w.id, { addOff: curHost }); renderFpOff(r.off); try { Tabs.reload(w.id); } catch { } } }) : null);
+  };
+  renderFpOff(w.fp && w.fp.off);
+  fpBox.addEventListener('change', async () => {
+    await PH().workspaces.fingerprint(w.id, { on: fpBox.checked });
+    try { Tabs.reload(w.id); } catch { }
+    toast({ title: fpBox.checked ? 'Device profile on' : 'Device profile off', sub: fpBox.checked ? 'Sites see this workspace as its own computer again.' : 'Sites see the real canvas, graphics and audio values of this PC - the same in every workspace.', ic: 'check', timeout: 5000 });
+  });
+  const fpNew = el('button', { class: 'btn btn-sm btn-ghost', text: 'New device profile', title: 'Sites will see a different computer from now on - remembered-device sign-ins may ask you to verify again',
+    onclick: async () => { await PH().workspaces.fingerprint(w.id, { regenerate: true }); try { Tabs.reload(w.id); } catch { } toast({ title: 'New device profile', sub: 'Sites now see a different computer in this workspace. Expect "new device" checks on sign-ins.', ic: 'check', timeout: 6000 }); } });
+  // 1.5 third-party cookies + plain-HTTP exceptions (per workspace)
+  const tpBox = el('input', { type: 'checkbox' });
+  tpBox.checked = !!w.block3pCookies;
+  tpBox.addEventListener('change', async () => {
+    await PH().workspaces.privacy(w.id, { block3pCookies: tpBox.checked });
+    try { Tabs.reload(w.id); } catch { }
+    toast({ title: tpBox.checked ? 'Third-party cookies blocked' : 'Third-party cookies allowed', sub: tpBox.checked ? 'Embedded trackers get no cookies in this workspace. If a "Sign in with\u2026" button or an embedded login stops working, turn this off.' : 'Embedded content can use cookies again, as in Chrome.', ic: 'check', timeout: 6000 });
+  });
+  const httpList = el('div', { style: { marginTop: '4px' } });
+  const renderHttp = (list) => httpList.replaceChildren(...(list || []).map(h => el('span', { class: 'pill', style: { marginRight: '6px', display: 'inline-flex', gap: '4px', alignItems: 'center' } }, el('span', { text: 'http ok: ' + h }),
+    el('button', { class: 'icon-btn sm', html: icon('close', 11), onclick: async () => { const r = await PH().workspaces.privacy(w.id, { disallowHttp: h }); renderHttp(r.httpAllow); } }))),
+    curHost && !(list || []).includes(curHost) && /^http:/i.test(Tabs.currentTab(w.id)?.url || '') ? el('button', { class: 'btn btn-sm btn-ghost', text: `Allow plain HTTP for ${curHost}`, onclick: async () => { const r = await PH().workspaces.privacy(w.id, { allowHttp: curHost }); renderHttp(r.httpAllow); } }) : null);
+  renderHttp(w.httpAllow);
+  const fpSection = section('Device profile (fingerprint protection)',
+    el('label', { class: 'row', style: { gap: '8px', alignItems: 'center', cursor: 'pointer', fontSize: '12.5px', fontWeight: 550 } }, fpBox, el('span', { text: 'Give this workspace its own device fingerprint' })),
+    el('div', { style: { fontSize: '11px', color: 'var(--text-faint)', marginTop: '6px' }, text: 'Sites can recognise a computer from how it draws graphics, plays audio and what its graphics card reports - the same in every workspace, so they could tell your workspaces apart from each other only by cookies and IP. With this on, each workspace looks like its own ordinary computer, and the SAME one on every visit (changing on every visit would look like a bot). Nothing visible changes.' }),
+    fpOffList,
+    el('div', { class: 'row', style: { marginTop: '8px', gap: '8px' } }, fpNew),
+    el('label', { class: 'row', style: { gap: '8px', alignItems: 'center', cursor: 'pointer', fontSize: '12.5px', fontWeight: 550, marginTop: '12px' } }, tpBox, el('span', { text: 'Block third-party cookies' })),
+    el('div', { style: { fontSize: '11px', color: 'var(--text-faint)', marginTop: '4px' }, text: 'Stops embedded trackers and ad frames from recognising you across sites within this workspace. Some embedded logins (\u201cSign in with\u2026\u201d pop-ins) need them.' }),
+    httpList);
+
+  const mobileSection = section('Device',
+    el('label', { class: 'row', style: { gap: '8px', alignItems: 'center', cursor: 'pointer', fontSize: '12.5px', fontWeight: 550 } }, mobBox, el('span', { text: 'Mobile mode - present this workspace as a phone' })),
+    el('div', { style: { fontSize: '11px', color: 'var(--text-faint)', marginTop: '6px' }, text: 'The opposite of Chrome\u2019s \u201cDesktop site\u201d switch: sites see Android Chrome (user agent, client hints, touch, a phone-sized screen). Some sites are simply easier from a phone - sign-ups included. Applies immediately; the open tab reloads.' }));
 
   // ---------- mail backup files captured for this workspace ----------
   const fmtBytes = (b) => b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : (b >= 1024 ? Math.round(b / 1024) + ' KB' : b + ' B');
@@ -795,6 +1090,8 @@ export async function wsSettingsModal(wsId, opts = {}) {
         `Shown in the sidebar tooltip and the top bar. Default: “Workspace ${w.num}”${w.identity ? ` - currently named after ${w.identity.email}` : ''}.`),
       section('Tile colour', colorDots),
       netSection,
+      fpSection,
+      mobileSection,
       uaSection,
       backupsSection,
       section('Danger zone',
