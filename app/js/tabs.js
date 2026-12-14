@@ -864,6 +864,30 @@ export function moveTab(wsId, tabId, dir) {
   persist(wsId);
 }
 
+// Duplicate tab (1.4.2-beta.4): Chrome parity for the one tab action every
+// browser ships and identity workspaces actually need - a second live copy of
+// a logged-in tab under the SAME identity. The duplicate carries the source's
+// URL and pin state, lands immediately to its right, and becomes the active
+// tab; the original keeps its session untouched (a fresh webview, not a
+// shared one - the isolation model is per-tab) and starts unmuted.
+export function duplicateTab(wsId, tabId) {
+  const l = tabs.get(wsId) || [];
+  const src = l.find(x => x.id === tabId);
+  if (!src) return null;
+  const srcPinned = !!src.pinned;
+  const t = createTab(wsId, { url: src.url, active: true, render: false });
+  if (srcPinned) t.pinned = true;
+  const i = l.indexOf(src);
+  if (i !== -1) {
+    l.splice(l.indexOf(t), 1);
+    l.splice(i + 1, 0, t);
+  }
+  partitionPinned(l);
+  render(wsId);
+  persist(wsId);
+  return t;
+}
+
 function tabMenu(e, wsId, tabId) {
   const l = tabs.get(wsId) || [];
   const t = l.find(x => x.id === tabId);
@@ -873,6 +897,7 @@ function tabMenu(e, wsId, tabId) {
     items.push({ label: 'Move left', icon: 'chevL', action: () => moveTab(wsId, tabId, -1) });
     items.push({ label: 'Move right', icon: 'chevR', action: () => moveTab(wsId, tabId, 1) });
   }
+  items.push({ label: 'Duplicate tab', icon: 'copy', action: () => duplicateTab(wsId, tabId) });
   items.push({ label: t && t.pinned ? 'Unpin tab' : 'Pin tab', icon: 'pin', action: () => togglePin(wsId, tabId) });
   items.push({ label: t && t.muted ? 'Unmute tab' : 'Mute tab', icon: t && t.muted ? 'mute' : 'sound', action: () => toggleMute(wsId, tabId) });
   items.push({ sep: true });

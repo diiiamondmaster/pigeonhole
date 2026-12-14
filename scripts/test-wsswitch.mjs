@@ -578,6 +578,97 @@ document.getElementById('stop').onclick = () => a.pause();
     /payload: \{ wsId, url, background: true \}/.test(w20src.menus),
     'main.js + app main.js + tabs.js + menus.js');
 
+  console.log('\n== W21. duplicate tab ==');
+  // (1.4.2 line): the one Chrome tab action identity workspaces actually need -
+  // a second live copy of a logged-in tab under the SAME identity. Real
+  // right-click on the strip tile, real click on the menu item; the duplicate
+  // lands immediately to the right of the source and takes focus; the pinned
+  // path keeps the pin and the pins-first partition.
+  const stripState21 = () => ev(async () => {
+    const st = await import('/js/state.js');
+    const tb = await import('/js/tabs.js');
+    const ws = st.getActiveWsId();
+    const l = tb.list(ws);
+    return { count: l.length, activeUrl: (tb.currentTab(ws) || {}).url || '', urls: l.map(t => (t.url || '').split('/').pop()) };
+  });
+  const loc = await ev(async () => {
+    const st = await import('/js/state.js');
+    const tb = await import('/js/tabs.js');
+    const ws = st.getActiveWsId();
+    const l = tb.list(ws);
+    const src = l.find(t => (t.url || '').includes('midlink.html'));
+    if (!src) return null;
+    return { ws, srcId: src.id, srcIdx: l.indexOf(src) };
+  });
+  check('W21: setup - the strip shows the midlink tab', !!loc, JSON.stringify(loc));
+  if (loc) {
+    const before = await stripState21();
+    const target = await page.evaluate(async (srcIdx) => {
+      for (let i = 0; i < 20; i++) {
+        const t = document.querySelectorAll('#tabstrip .tab')[srcIdx];
+        if (!t) return null;
+        const b = t.getBoundingClientRect();
+        const x = Math.round(b.x + b.width / 2), y = Math.round(b.y + b.height / 2);
+        if (document.elementFromPoint(x, y)?.closest('.tab')) return { x, y };
+        await new Promise(r => setTimeout(r, 120));
+      }
+      return null;
+    }, loc.srcIdx);
+    check('W21: the strip tile is on screen under the cursor', !!target, JSON.stringify(target));
+    if (target) {
+      await page.mouse.click(target.x, target.y, { button: 'right' });
+      await page.waitForTimeout(300);
+      const menuText = await page.evaluate(() => document.querySelector('#menuRoot')?.innerText || '');
+      check('W21: the tab menu offers Duplicate tab', /Duplicate tab/.test(menuText), menuText);
+      if (/Duplicate tab/.test(menuText)) {
+        await page.locator('#menuRoot button').filter({ hasText: 'Duplicate tab' }).click();
+        let after = null;
+        for (let i = 0; i < 15; i++) { await sleep(300); after = await stripState21(); if (after.count > before.count) break; }
+        check('W21: the duplicate lands immediately to the right of the source',
+          after && after.count === before.count + 1 &&
+          (after.urls[loc.srcIdx] || '').includes('midlink.html') &&
+          (after.urls[loc.srcIdx + 1] || '').includes('midlink.html'),
+          JSON.stringify({ before, after, srcIdx: loc.srcIdx }));
+        check('W21: the duplicate takes focus and points at the same page',
+          after && after.activeUrl.includes('midlink.html'), JSON.stringify({ activeUrl: after && after.activeUrl }));
+      } else {
+        check('W21: the duplicate lands immediately to the right of the source', false, 'menu missing Duplicate tab');
+        check('W21: the duplicate takes focus and points at the same page', false, 'menu missing Duplicate tab');
+      }
+      await page.keyboard.press('Escape');
+    } else {
+      check('W21: the tab menu offers Duplicate tab', false, 'no stable tile target');
+      check('W21: the duplicate lands immediately to the right of the source', false, 'no stable tile target');
+      check('W21: the duplicate takes focus and points at the same page', false, 'no stable tile target');
+    }
+    // pinned path through the model API (the click path is covered above)
+    const pinRes = await ev(async (srcId) => {
+      const st = await import('/js/state.js');
+      const tb = await import('/js/tabs.js');
+      const ws = st.getActiveWsId();
+      tb.togglePin(ws, srcId);
+      const d = tb.duplicateTab(ws, srcId);
+      const l = tb.list(ws);
+      const i = l.findIndex(t => t.id === srcId);
+      return { dPinned: !!d.pinned, srcPinned: !!l[i].pinned,
+        adjacent: !!(l[i + 1] && l[i + 1].id === d.id),
+        // pins-first: a pinned tab may never FOLLOW an unpinned one
+        pinsFirst: l.every((t, idx, arr) => idx === 0 || arr[idx - 1].pinned || !t.pinned) };
+    }, loc.srcId);
+    check('W21: duplicating a PINNED tab keeps the pin, parked next to the source',
+      pinRes && pinRes.dPinned && pinRes.srcPinned && pinRes.adjacent && pinRes.pinsFirst, JSON.stringify(pinRes));
+  }
+  const w21src = {
+    tabs: fs.readFileSync(path.join(ROOT, 'app/js/tabs.js'), 'utf8'),
+    icons: fs.readFileSync(path.join(ROOT, 'app/js/icons.js'), 'utf8')
+  };
+  check('W21: wiring tripwires - menu label, duplicateTab export, insert-after, copy icon',
+    /'Duplicate tab'/.test(w21src.tabs) &&
+    /export function duplicateTab/.test(w21src.tabs) &&
+    /l\.splice\(i \+ 1, 0, t\)/.test(w21src.tabs) &&
+    /copy: '</.test(w21src.icons),
+    'tabs.js + icons.js');
+
   console.log(`\n==== ${pass} passed, ${fail} failed ====`);
   elec.kill(); try { await browser.close(); } catch { }
   staticSrv.close(); siteSrv.close();
