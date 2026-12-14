@@ -233,6 +233,7 @@ class Store {
         mode: pool ? 'auto' : 'custom',
         source: pool ? 'pool' : null,
         country: String(cfg.country || '').toUpperCase().slice(0, 2),
+        trust: cfg.trust && typeof cfg.trust === 'object' ? { aws: cfg.trust.aws ?? null, google: cfg.trust.google ?? null, at: Number(cfg.trust.at) || 0 } : null,
         timezone: /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){0,2}$/.test(String(cfg.timezone || '')) ? String(cfg.timezone) : '',
         latencyMs: Number.isFinite(Number(cfg.latencyMs)) ? Math.round(Number(cfg.latencyMs)) : 0,
         assignedAt: Number.isFinite(Number(cfg.assignedAt)) ? Number(cfg.assignedAt) : 0,
@@ -251,7 +252,7 @@ class Store {
       bypass: p.bypass || '',
       mode: p.mode === 'auto' ? 'auto' : 'custom',
       source: p.source === 'pool' ? 'pool' : null,
-      country: p.country || '', timezone: p.timezone || '', latencyMs: p.latencyMs || 0,
+      country: p.country || '', timezone: p.timezone || '', trust: p.trust || null, latencyMs: p.latencyMs || 0,
       prefRegion: p.prefRegion || 'any'
     };
   }

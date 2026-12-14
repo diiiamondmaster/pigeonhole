@@ -204,6 +204,18 @@ function sessionForPartition(partition) {
   return ses;
 }
 
+// TLS interception by a free-pool exit (seen in the wild 2026-12-14: an exit
+// presenting its own CA for signup.aws.amazon.com). Chromium refuses the page;
+// we also ban the exit and move the workspace to another one.
+app.on('certificate-error', (event, wc, url, error, cert, callback) => {
+  callback(false);   // never accept (the default as well - explicit here)
+  try {
+    const wsId = wsIdOfWebContents(wc);
+    const ws = wsId && store.getWorkspace(wsId);
+    if (ws && ws.proxy && ws.proxy.enabled && ws.proxy.mode === 'auto') pool.reportMitm(wsId).catch(() => { });
+  } catch { }
+});
+
 app.on('web-contents-created', (_ev, wc) => {
   if (!isGuestOf(wc)) return;
   // first, before the guest's first navigation commits

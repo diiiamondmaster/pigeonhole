@@ -606,9 +606,13 @@ export async function wsSettingsModal(wsId, opts = {}) {
     const cur = (S.workspaces().find(x => x.id === w.id) || {}).proxy;
     exitChip.className = 'net-chip ' + (cur && cur.enabled ? 'proxy' : 'direct');
     if (cur && cur.enabled && cur.mode === 'auto') {
-      exitChip.lastChild.textContent = cur.country
+      const t = cur.trust;
+      const trustTxt = !t ? ' · reputation not checked yet'
+        : (t.aws === false || t.google === false) ? ` · refused by ${[t.aws === false && 'AWS', t.google === false && 'Google'].filter(Boolean).join(' & ')}`
+        : (t.aws || t.google) ? ` · trusted by ${[t.aws && 'AWS', t.google && 'Google'].filter(Boolean).join(' & ')}` : ' · reputation unknown (slow exit)';
+      exitChip.lastChild.textContent = (cur.country
         ? `Auto exit · ${cur.country} · ${cur.scheme.toUpperCase()} ${cur.host}:${cur.port} · ${cur.latencyMs || '?'} ms`
-        : `Auto exit · ${cur.scheme.toUpperCase()} ${cur.host}:${cur.port} · ${cur.latencyMs || '?'} ms`;
+        : `Auto exit · ${cur.scheme.toUpperCase()} ${cur.host}:${cur.port} · ${cur.latencyMs || '?'} ms`) + trustTxt;
     } else if (cur && cur.enabled) {
       exitChip.lastChild.textContent = `Routed via ${cur.scheme.toUpperCase()} ${cur.host}:${cur.port}`;
     } else {
@@ -624,7 +628,7 @@ export async function wsSettingsModal(wsId, opts = {}) {
       const monTxt = mon.sweeps > 0
         ? `monitoring every ${Math.max(1, Math.round((mon.everyMs || 45000) / 1000))}s · ${mon.rotations} auto-swap${mon.rotations === 1 ? '' : 's'} this session`
         : 'monitoring warming up…';
-      poolStat.textContent = `Free pool: ${s.usable != null ? s.usable + ' ready' : s.verified} of ${s.verified} verified exits · ${age} · ${monTxt}` +
+      poolStat.textContent = `Free pool: ${s.usable != null ? s.usable + ' ready' : s.verified} of ${s.verified} verified exits${s.trusted != null ? ` (${s.trusted} trusted by strict sites)` : ''} · ${age} · ${monTxt}` +
         (s.phase && s.phase !== 'idle' ? ' · checking…' : '');
     } catch { poolStat.textContent = ''; }
   };
