@@ -140,7 +140,7 @@ async function applyTo(send, sessionId, kind, wsId) {
   } else {
     tries.push(send('Emulation.setUserAgentOverride', o.ua, sessionId));
     tries.push(send('Page.addScriptToEvaluateOnNewDocument', { source: CHROME_SHIM, runImmediately: true }, sessionId));
-    if (o.tz) tries.push(send('Emulation.setTimezoneOverride', { timezoneId: o.tz }, sessionId));
+    tries.push(send('Emulation.setTimezoneOverride', { timezoneId: o.tz || '' }, sessionId));
     tries.push(send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, sessionId));
   }
   await Promise.allSettled(tries);

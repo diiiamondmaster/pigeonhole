@@ -42,6 +42,7 @@ const DEFAULT_SETTINGS = {
   theme: 'dark',                 // system | dark | light      (chrome + internal pages; 1.3.0)
   wsAnim: true,                  // fading switch trail on workspace tiles
   poolAutoNewWorkspaces: true,  // free pool: route new workspaces automatically
+  poolBlockCountries: 'RU,BY,HK,CN,MO,KP,IR,SY,CU',   // pool exits never come from these (ISO codes)
   vaultEncrypted: false,
   downloadsDir: ''
 };
@@ -232,6 +233,7 @@ class Store {
         mode: pool ? 'auto' : 'custom',
         source: pool ? 'pool' : null,
         country: String(cfg.country || '').toUpperCase().slice(0, 2),
+        timezone: /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){0,2}$/.test(String(cfg.timezone || '')) ? String(cfg.timezone) : '',
         latencyMs: Number.isFinite(Number(cfg.latencyMs)) ? Math.round(Number(cfg.latencyMs)) : 0,
         assignedAt: Number.isFinite(Number(cfg.assignedAt)) ? Number(cfg.assignedAt) : 0,
         prefRegion: String(cfg.prefRegion || 'any').slice(0, 8)
@@ -249,7 +251,7 @@ class Store {
       bypass: p.bypass || '',
       mode: p.mode === 'auto' ? 'auto' : 'custom',
       source: p.source === 'pool' ? 'pool' : null,
-      country: p.country || '', latencyMs: p.latencyMs || 0,
+      country: p.country || '', timezone: p.timezone || '', latencyMs: p.latencyMs || 0,
       prefRegion: p.prefRegion || 'any'
     };
   }

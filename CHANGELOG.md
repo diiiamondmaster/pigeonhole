@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.5.0-beta.3 - 2026-12-14 (beta channel)
+
+**A sign-up keeps one identity from first step to last.** Three routing bugs could make a site see the same sign-up come from different places - the other half of "We couldn't verify your sign up session".
+
+- **No more exit swaps mid-session.** The pool supervisor used to replace a "degraded" exit with a better one in the background, without reloading - so a sign-up could start on one IP and finish on another. Quality upgrades now wait until the workspace has been idle for 20 minutes; only a dead exit is replaced at once.
+- **A route change drops the old connections.** Switching a workspace's route (a pool swap, a different proxy, or Proxy -> Direct) left live connections on the old route, so one page talked to a site through two IPs at once - including "Direct" pages still going out through the previous proxy. Every route change now closes the old connections first.
+- **The clock matches the exit.** Pages in a proxied workspace now see the exit's timezone (a German exit shows a Berlin clock), measured through the workspace's own route. A New York clock behind a European IP is a classic proxy tell. Direct workspaces keep your own clock.
+- **Hong Kong, mainland China and Macau exits are gone from the pool** (no more being steered into China editions of sites), together with sanctioned countries (BY, KP, IR, SY, CU) that US/EU services refuse. Russia stays banned. Already assigned exits from these countries are replaced on the next sweep.
+
+Strict sites (AWS among them) still refuse many free pool IPs outright with a 403 - that is the exit's reputation and no browser fix changes it.
+
 ## 1.5.0-beta.2 - 2026-12-14 (beta channel)
 
 **Autofill types like a person.** This is the fix for "Something doesn't compute - We couldn't verify your sign up session" on the AWS / Amazon Quick sign-up (and the same family of failures on other strict sign-ups).

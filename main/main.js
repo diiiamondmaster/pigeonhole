@@ -46,7 +46,8 @@ const traffic = require('./traffic');
 const permissions = require('./permissions');
 trust.setResolver((wsId) => {
   const w = (wsId && store.getWorkspace(wsId)) || {};
-  return { userAgent: w.userAgent || '', timezone: w.timezone || '' };
+  const p = w.proxy && w.proxy.enabled ? w.proxy : null;
+  return { userAgent: w.userAgent || '', timezone: (p && p.timezone) || w.timezone || '' };
 });
 const IS_DEV = !!process.env.PH_DEV || !!process.argv.includes('--dev');
 // test hatch (E2E only): software rendering without the GPU process - two
@@ -245,6 +246,7 @@ app.on('web-contents-created', (_ev, wc) => {
   wc.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
     try { applock.noteActivity(); } catch { }
+    try { pool.noteActivity(wsIdOfWebContents(wc)); } catch { }
     const act = mapShortcut(input);
     if (act && mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('ph-event', { type: 'shortcut', payload: act });
@@ -285,6 +287,7 @@ app.on('web-contents-created', (_ev, wc) => {
   wc.on('input-event', (_ev, input) => {
     if (input.type === 'mouseWheel' || input.type === 'mouseDown') {
       try { applock.noteActivity(); } catch { }
+      try { pool.noteActivity(wsIdOfWebContents(wc)); } catch { }
     }
   });
   wc.on('dom-ready', () => {

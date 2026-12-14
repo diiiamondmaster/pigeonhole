@@ -457,6 +457,7 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     if (patch.wsAnim != null) out.wsAnim = !!patch.wsAnim;
     if (typeof patch.adshieldLevel === 'string') out.adshieldLevel = ['basic', 'standard', 'strict'].includes(patch.adshieldLevel) ? patch.adshieldLevel : 'standard';
     if (patch.poolAutoNewWorkspaces != null) out.poolAutoNewWorkspaces = !!patch.poolAutoNewWorkspaces;
+    if (typeof patch.poolBlockCountries === 'string') out.poolBlockCountries = [...new Set(patch.poolBlockCountries.toUpperCase().split(/[\s,;]+/).filter(x => /^[A-Z]{2}$/.test(x)))].join(',');
     const saved = store.setSettings(out);
     applyWindowTheme(getWindow(), saved.theme);   // keep the window bg in sync (no flash on next boot)
     send('state-changed', { reason: 'settings' });

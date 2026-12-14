@@ -100,15 +100,33 @@ const clusterOf = (country) => (country && CLUSTERS.get(String(country).toUpperC
 // assigned from earlier builds is retired by the supervisor on the first
 // sweep. Override for testing/extension with PH_POOL_BLOCK_COUNTRIES (comma
 // separated ISO-3166 alpha-2 codes; empty string disables the filter).
-const DEFAULT_BLOCKED = 'RU';
-const BLOCKED_COUNTRIES = new Set(
-  String(process.env.PH_POOL_BLOCK_COUNTRIES != null ? process.env.PH_POOL_BLOCK_COUNTRIES : DEFAULT_BLOCKED)
-    .toUpperCase().split(',').map(s => s.trim()).filter(Boolean)
-);
+// 1.5: HK/CN/MO joined the default list - Hong Kong exits steer sites into
+// their mainland-China editions (wrong language, wrong store, blocked
+// logins), and CN/MO exits sit behind the national firewall. KP/IR/BY/SY/CU
+// are sanctioned: US/EU services refuse them outright. Owner-editable via the
+// poolBlockCountries setting; the env var still wins for tests.
+const DEFAULT_BLOCKED = 'RU,BY,HK,CN,MO,KP,IR,SY,CU';
+const parseCountries = (s) => new Set(String(s || '').toUpperCase().split(/[\s,;]+/).map(x => x.trim()).filter(x => /^[A-Z]{2}$/.test(x)));
+const blockedSet = () => {
+  if (process.env.PH_POOL_BLOCK_COUNTRIES != null) return parseCountries(process.env.PH_POOL_BLOCK_COUNTRIES);
+  const s = hook.store && hook.store.state && hook.store.state.settings && hook.store.state.settings.poolBlockCountries;
+  return parseCountries(typeof s === 'string' ? s : DEFAULT_BLOCKED);
+};
 const blockedCountry = (country) => {
   const c = String(country || '').toUpperCase();
-  return !!c && BLOCKED_COUNTRIES.has(c);
+  return !!c && blockedSet().has(c);
 };
+
+// Session-stable exits (1.5): a sign-up / sign-in binds its session to the
+// exit IP. The supervisor used to swap a "degraded" exit for a better one in
+// the background - mid sign-up the site then saw a different IP between two
+// steps ("We couldn't verify your sign up session"). Quality upgrades now
+// wait until the workspace has been idle for a while; only a DEAD exit is
+// still replaced at once (the session is lost either way then).
+const IN_USE_MS = 20 * 60 * 1000;
+const activeAt = new Map();          // wsId -> last navigation / input
+function noteActivity(wsId) { if (wsId) activeAt.set(wsId, Date.now()); }
+const inUse = (wsId) => Date.now() - (activeAt.get(wsId) || 0) < envMs('PH_POOL_IN_USE_MS', IN_USE_MS);
 
 const st = {
   phase: 'idle',            // idle | fetching | checking | supervising
@@ -221,7 +239,7 @@ function parseGeonode(text, protocol) {
 
 // ---- country enrichment (one free batch call, best effort) ----
 async function enrichCountries(cands) {
-  const missing = cands.filter(c => !c.country).map(c => c.ip);
+  const missing = cands.filter(c => !c.country || !c.tz).map(c => c.ip);
   if (!missing.length) return;
   const uniq = [...new Set(missing)].slice(0, GEO_BATCH * 2);
   for (let i = 0; i < uniq.length; i += GEO_BATCH) {
@@ -230,7 +248,7 @@ async function enrichCountries(cands) {
       const body = JSON.stringify(slice);
       const res = await new Promise((resolve, reject) => {
         // fields MUST name 'query' - the response carries it only when asked
-        const req = http.request('http://ip-api.com/batch?fields=status,countryCode,query', {
+        const req = http.request('http://ip-api.com/batch?fields=status,countryCode,timezone,query', {
           method: 'POST', timeout: 8000, headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) }
         }, r => { const c = []; r.on('data', d => c.push(d)); r.on('end', () => resolve(JSON.parse(Buffer.concat(c).toString('utf8')))); });
         req.on('timeout', () => req.destroy(new Error('timeout')));
@@ -238,8 +256,8 @@ async function enrichCountries(cands) {
         req.end(body);
       });
       const byIp = new Map();
-      (Array.isArray(res) ? res : []).forEach(r => { if (r && r.status === 'success') byIp.set(String(r.query || ''), String(r.countryCode || '').toUpperCase()); });
-      cands.forEach(c => { if (!c.country && byIp.has(c.ip)) c.country = byIp.get(c.ip); });
+      (Array.isArray(res) ? res : []).forEach(r => { if (r && r.status === 'success') byIp.set(String(r.query || ''), { cc: String(r.countryCode || '').toUpperCase(), tz: String(r.timezone || '') }); });
+      cands.forEach(c => { const g = byIp.get(c.ip); if (!g) return; if (!c.country) c.country = g.cc; if (!c.tz && g.tz && (!c.country || c.country === g.cc)) c.tz = g.tz; });
     } catch { /* geo is a nice-to-have */ }
   }
 }
@@ -526,7 +544,7 @@ async function refresh({ force = false } = {}) {
         for (const c of s.cands) {
           const prev = byKey.get(keyOf(c));
           if (!prev || (!prev.username && c.username)) {
-            if (prev && !c.country) c.country = prev.country;   // carry geo over
+            if (prev && !c.country) c.country = prev.country; if (prev && !c.tz && prev.tz) c.tz = prev.tz;   // carry geo over
             byKey.set(keyOf(c), c);
           }
         }
@@ -753,7 +771,7 @@ async function applyExit(wsId, cand, region, { force = false, reload = true, why
     username: cand.username || '', password: cand.password || '',
     bypass: getBypass(),
     mode: 'auto', source: 'pool',
-    country: cand.country || '', latencyMs: Math.round(num(cand.ewmaMs, cand.ms || 0)), assignedAt: now(),
+    country: cand.country || '', timezone: cand.tz || '', latencyMs: Math.round(num(cand.ewmaMs, cand.ms || 0)), assignedAt: now(),
     prefRegion: region || 'any'
   });
   try {
@@ -953,7 +971,7 @@ async function sweep() {
       // degraded exits need a free standby, a clear margin and the cooldown
       if (dead) {
         await swapExit(wsId, ws, v, best, retired ? 'blocked' : 'dead');
-      } else if (degraded && cooled && !shared && bestScore >= curScore + envNum('PH_POOL_UPGRADE_MARGIN', UPGRADE_MARGIN)) {
+      } else if (degraded && cooled && !shared && !inUse(wsId) && bestScore >= curScore + envNum('PH_POOL_UPGRADE_MARGIN', UPGRADE_MARGIN)) {
         await swapExit(wsId, ws, v, best, 'upgrade');
       }
     }
@@ -1144,4 +1162,4 @@ async function migrate() {
   return n;
 }
 
-module.exports = { init, bind, refresh, status, assign, rotate, heal, bulk, regions, migrate, notePage, sweep, sweepNow: sweep, exitDupes, exitHealth, _st: st, onNetworkChurn };
+module.exports = { noteActivity, blockedCountry, DEFAULT_BLOCKED, init, bind, refresh, status, assign, rotate, heal, bulk, regions, migrate, notePage, sweep, sweepNow: sweep, exitDupes, exitHealth, _st: st, onNetworkChurn };
