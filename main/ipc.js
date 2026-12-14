@@ -342,6 +342,15 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
   ipcMain.handle('ph:ts-status', () => ts.status());
   ipcMain.handle('ph:ts-login', (_e, fresh) => ts.login({ fresh: !!fresh }));
   ipcMain.handle('ph:ts-connect', () => ts.connect());
+  ipcMain.handle('ph:ts-clear', async () => {
+    const changed = await ts.clearExit();
+    for (const id of changed) {
+      try { await applyWorkspaceProxy(id, session.fromPartition('persist:' + id), { force: true }); } catch { }
+      send('proxy-applied', { wsId: id, proxy: null, reload: true });
+      send('state-changed', { reason: 'ws-proxy', wsId: id });
+    }
+    return changed.length;
+  });
   ipcMain.handle('ph:ts-logout', () => ts.logout());
   ipcMain.handle('ph:ts-use', async (_e, wsId, ip, name) => {
     if (!WS_ID.test(wsId || '')) throw bad('bad id');

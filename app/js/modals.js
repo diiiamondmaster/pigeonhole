@@ -833,7 +833,7 @@ export async function wsSettingsModal(wsId, opts = {}) {
     const routed = !!(cur && cur.enabled && cur.source === 'tailscale');
     // re-render only when something visible changed (the old 4-second
     // repaint wiped the sign-in link and made it look like nothing happened)
-    const sig = JSON.stringify([st.phase, st.backendState, st.health, st.lastError, routed, (st.exits || []).map(x => [x.name, x.online, x.active]), tsPending && (tsPending.url || tsPending.error)]);
+    const sig = JSON.stringify([st.phase, st.backendState, st.health, st.lastError, routed, (st.devices || []).map(x => [x.name, x.online, x.active, x.exitOption]), tsPending && (tsPending.url || tsPending.error)]);
     if (sig === tsSig) return;
     tsSig = sig;
     if (st.phase !== 'needs-login') tsPending = null;
@@ -893,10 +893,22 @@ export async function wsSettingsModal(wsId, opts = {}) {
           tsSig = ''; tsRender();
         }
       }))) : [tsHint('Signed in, but no device in your tailnet offers itself as an exit node yet. On the phone or server: Tailscale -> "Run as exit node", then approve it in the admin console (Machines -> \u2026 -> Edit route settings -> Use as exit node).'), el('div', { style: { marginTop: '6px' } }, tsAdmin())];
+    // every device in the tailnet, so a phone that is online but not offered
+    // as an exit node is visible (and explained) instead of just missing
+    const others = (st.devices || []).filter(d => !d.exitOption);
+    const devList = others.length ? el('details', { style: { marginTop: '8px' }, open: !exits.length },
+      el('summary', { class: 'hint', style: { cursor: 'pointer' }, text: `Other devices in your tailnet (${others.length}) - not available as exit nodes` }),
+      ...others.map(d => el('div', { class: 'ts-exit', style: { opacity: 0.75 } },
+        el('span', { class: 'ts-dot ' + (d.online ? 'on' : 'off') }), el('span', { class: 'grow', text: d.name }),
+        el('span', { class: 'hint', style: { margin: 0 }, text: [d.os, d.online ? 'online' : 'offline'].filter(Boolean).join(' \u00b7 ') }))),
+      tsHint('To use one of these: on that device turn on Tailscale \u2192 "Run as exit node" (Android: Exit node \u2192 Run as exit node), then in the admin console \u2192 Machines \u2192 \u2026 \u2192 Edit route settings \u2192 tick "Use as exit node". It appears above within seconds.'),
+      el('div', { style: { marginTop: '4px' } }, tsAdmin())) : null;
     tsBody.replaceChildren(
       el('div', { class: 'pill success', style: { marginBottom: '6px' }, text: `Connected as ${st.self ? st.self.name : 'Pigeonhole'}${st.tailnet ? ' \u00b7 ' + st.tailnet : ''}` }),
-      tsHint('Pick an exit node:'),
+      tsHint(exits.length ? 'Pick an exit node:' : 'Exit nodes:'),
       ...list,
+      devList,
+      st.current ? el('button', { class: 'btn btn-sm btn-ghost', style: { marginTop: '6px' }, text: `Stop using ${st.current.name}`, title: 'Tailscale-routed workspaces go back to Direct', onclick: async () => { await PH().tailscale.clearExit(); await S.refresh(); bus.emit('chrome-updated'); renderExit(); tsSig = ''; tsRender(); } }) : null,
       tsHint('One exit at a time is shared by all Tailscale-routed workspaces. Exits on a phone use its mobile data.'),
       el('button', { class: 'btn btn-sm btn-ghost', style: { marginTop: '6px' }, text: 'Sign Pigeonhole\u2019s device out', onclick: async () => { await PH().tailscale.logout(); tsSig = ''; tsRender(); } }),
       tsDetails(st));

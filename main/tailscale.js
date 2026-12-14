@@ -22,6 +22,7 @@ let lastAuth = null;        // { url, qr, at }
 let upProc = null;
 let daemonLog = [];
 let lastUpError = '';
+let autoConnected = false;
 
 const PIPE = '\\\\.\\pipe\\pigeonhole-tailscale';
 const stateDir = () => path.join(app.getPath('userData'), 'tailscale');
@@ -164,8 +165,16 @@ async function status() {
   let j = null;
   try { j = JSON.parse(r.out); } catch { }
   if (!j) return { installed: true, phase: 'starting', port: cfg().port };
+  if (j.BackendState === 'Stopped' && !autoConnected) { autoConnected = true; connect().catch(() => { }); }
   const peers = Object.values(j.Peer || {});
   const cur = peers.find(p => p.ExitNode);
+  // every device in the tailnet (1.5.1): online state, OS, whether it can be
+  // used as an exit node - so the panel can explain WHY a phone isn't listed
+  const devices = peers.map(p => ({
+    name: (p.HostName || p.DNSName || '').replace(/\.$/, ''), os: p.OS || '', online: !!p.Online,
+    exitOption: !!p.ExitNodeOption, active: !!p.ExitNode, ip: (p.TailscaleIPs || [])[0] || '',
+    lastSeen: p.LastSeen || ''
+  })).sort((a, b) => (b.exitOption - a.exitOption) || (b.online - a.online) || a.name.localeCompare(b.name));
   const exits = peers.filter(p => p.ExitNodeOption).map(p => ({
     id: p.ID, name: (p.HostName || p.DNSName || '').replace(/\.$/, ''), dns: (p.DNSName || '').replace(/\.$/, ''),
     os: p.OS || '', online: !!p.Online, ip: (p.TailscaleIPs || [])[0] || '', active: !!p.ExitNode
@@ -182,7 +191,7 @@ async function status() {
     self: j.Self ? { name: (j.Self.HostName || '').replace(/\.$/, ''), ip: (j.Self.TailscaleIPs || [])[0] || '' } : null,
     tailnet: (j.CurrentTailnet && j.CurrentTailnet.Name) || '',
     auth: j.BackendState === 'NeedsLogin' && lastAuth ? lastAuth : null,
-    exits, current: cur ? { id: cur.ID, name: (cur.HostName || '').replace(/\.$/, '') } : null,
+    exits, devices, current: cur ? { id: cur.ID, name: (cur.HostName || '').replace(/\.$/, '') } : null,
     port: cfg().port
   };
 }
@@ -221,6 +230,15 @@ async function init(storeRef, sendRef) {
   }
 }
 
+// stop using any exit; Tailscale-routed workspaces go back to Direct
+async function clearExit() {
+  await cli(['set', '--exit-node='], { timeout: 20000 });
+  const c = cfg(); c.exitIp = ''; c.exitName = ''; store.save();
+  const changed = [];
+  for (const w of store.state.workspaces) if (w.proxy && w.proxy.source === 'tailscale') { store.setProxy(w.id, { enabled: false }); changed.push(w.id); }
+  return changed;
+}
+
 async function connect() {
   await ensureDaemon();
   const r = await cli(['up', '--hostname=' + hostName(), '--shields-up', '--accept-dns=false', '--accept-routes=false', '--timeout=20s'], { timeout: 30000 });
@@ -228,4 +246,4 @@ async function connect() {
   return status();
 }
 
-module.exports = { init, status, login, logout, connect, useExit, stop, binDir };
+module.exports = { init, status, login, logout, connect, clearExit, useExit, stop, binDir };
