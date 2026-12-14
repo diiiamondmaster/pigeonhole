@@ -221,7 +221,11 @@ function registerIpc(getWindow, sessionForPartition, store, updater) {
     const { webContents } = require('electron');
     const wc = webContents.fromId(wcId);
     if (!wc || wc.isDestroyed() || wc.getType() !== 'webview') throw bad('no such guest');
-    return wc.executeJavaScriptInIsolatedWorld(require('./trust').PH_WORLD, [{ code }], false);
+    const result = await wc.executeJavaScriptInIsolatedWorld(require('./trust').PH_WORLD, [{ code }], false);
+    // fills queued by the script are typed for real before we answer, so the
+    // caller's "filled" report describes what the page actually received
+    try { await require('./humaninput').drain(wc); } catch { }
+    return result;
   });
 
   // ---------- per-workspace user agent ----------
